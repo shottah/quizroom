@@ -8,4 +8,13 @@ describe("toastText", () => {
     expect(toastText({ status: "done", added: 0 }, "Docker")).toBe("Claude replied.");
     expect(toastText({ status: "failed", added: 0 }, "Docker")).toBe("Claude couldn't finish. Open the chat to retry.");
   });
+
+  it("words finished papers and debriefs", () => {
+    expect(toastText({ status: "done", added: 65, kind: "paper" }, "")).toBe("Paper ready: 65 questions.");
+    expect(toastText({ status: "done", added: 1, kind: "paper" }, "")).toBe("Paper ready: 1 question.");
+    expect(toastText({ status: "done", added: 0, kind: "debrief" }, "")).toBe("Your debrief is ready.");
+    expect(toastText({ status: "failed", added: 0, kind: "paper" }, "")).toBe(
+      "Claude couldn't finish. Open the chat to retry.",
+    );
+  });
 });

@@ -1,0 +1,53 @@
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** A countdown as h:mm:ss, never negative. */
+export function clock(ms: number): string {
+  const total = Math.floor(Math.max(0, ms) / 1000);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  return `${h}:${pad(m)}:${pad(total % 60)}`;
+}
+
+/** Milliseconds left, measured on the server's clock: the deadline minus the
+ * server's time when fetched, minus the time since (by the browser's own
+ * elapsed clock, so a browser clock that disagrees with the server is harmless). */
+export function msLeft(deadline: string, serverNow: string, fetchedAt: number, now: number): number {
+  const atFetch = Date.parse(deadline) - Date.parse(serverNow);
+  return Math.max(0, atFetch - (now - fetchedAt));
+}
+
+/** Time used as h:mm. */
+export function usedText(seconds: number): string {
+  const total = Math.floor(Math.max(0, seconds) / 60);
+  return `${Math.floor(total / 60)}:${pad(total % 60)}`;
+}
+
+export function scoreLine(paper: number, right: number, counted: number, usedSeconds: number, resit: boolean): string {
+  const pct = counted > 0 ? Math.round((right / counted) * 100) : 0;
+  const line = `Paper ${paper} · ${right} / ${counted} (${pct}%) · ${usedText(usedSeconds)} used`;
+  return resit ? `${line} · resit` : line;
+}
+
+export function guideLine(passMark: number, passScale: number): string {
+  if (passScale === 100) return `pass mark ${passMark}%`;
+  return `pass mark ${passMark} scaled (≈${Math.round((passMark / passScale) * 100)}% raw)`;
+}
+
+export function reviewCounts(qs: { chosen: number[]; marked: boolean }[]): string {
+  const unanswered = qs.filter((q) => q.chosen.length === 0).length;
+  const marked = qs.filter((q) => q.marked).length;
+  const parts = [unanswered > 0 && `${unanswered} unanswered`, marked > 0 && `${marked} marked`].filter(Boolean);
+  return parts.length ? parts.join(" · ") : "All answered";
+}
+
+export function sectionScore(name: string, right: number, counted: number): string {
+  return `${name} · ${right} / ${counted}`;
+}
+
+export function voidedText(n: number): string {
+  return n > 0 ? `${n} voided` : "";
+}
+
+export function drillLabel(n: number): string {
+  return `Drill my misses · ${n}`;
+}
