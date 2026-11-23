@@ -35,7 +35,7 @@ function Debrief({ sitting, debrief }: { sitting: S["SittingView"]; debrief: S["
       {debrief.status === "done" ? <RichText text={debrief.text} /> : null}
       {debrief.status === "failed" ? (
         <p className="error">
-          Claude's debrief didn't finish: {debrief.error}{" "}
+          Claude's debrief didn't finish: <InlineText text={debrief.error} />{" "}
           <button className="link" disabled={request.isPending} onClick={() => request.mutate()}>
             Retry
           </button>
