@@ -75,6 +75,16 @@ Each topic has a progress page with your Elo after every quiz, the margin from e
 
 API formats are defined once, as Go types. The OpenAPI document at http://127.0.0.1:8790/openapi.json is generated from them, and so are the frontend's TypeScript types.
 
+### Exams
+
+Quizroom can also rehearse a formal exam, sat as whole papers against the clock:
+
+- Ask the chat to set up an exam from its official guide. Claude drafts the rubric: the sections with their exact question counts, the time limit and the pass mark. You can correct it in the chat until Paper 1 exists.
+- Press **Write paper 1** on the exam page. Claude writes a whole paper to the rubric, and it's stored only when it's complete.
+- Sit it like the real thing. The clock doesn't stop, and you can mark questions for review, check the review grid and submit. The score comes straight from the key, overall and by section, next to a rough guide line for passing. Sittings never change your Elo.
+- Submitting queues Claude's debrief: the patterns in your misses, your weakest sections, what to study next, and one look-alike question for each miss. **Drill my misses** runs those look-alikes as a quiz. The questions you missed also join your practice after 7 days.
+- If the key looks wrong, flag the question. It's voided, the paper carries on one question short, and every sitting of it is rescored.
+
 ### For AI agents
 
 Two endpoints let an AI agent, such as one running mock interviews with you, work with your progress:
