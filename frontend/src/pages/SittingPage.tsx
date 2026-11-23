@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiError, api, message, unwrap, type S } from "../api/client";
+import { ApiError, api, isDown, message, unwrap, visibleError, type S } from "../api/client";
 import { useChatAside, useSetChatPage } from "../chatContext";
 import { SittingResults } from "../components/SittingResults";
 import { InlineText, RichText } from "../components/RichText";
-import { letter } from "../hooks";
+import { letter, useStatus } from "../hooks";
 import { clock, msLeft, reviewCounts } from "../lib/exam";
 import { chooseLabel, cleanStem } from "../lib/verdict";
 
@@ -58,12 +58,18 @@ function SittingScreen({ sitting, fetchedAt }: { sitting: S["SittingView"]; fetc
 
   const left = msLeft(sitting.deadline, sitting.now, fetchedAt, now);
 
+  const settle = () => void qc.invalidateQueries({ queryKey: ["sitting", sitting.id] });
+  const retry = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(retry.current), []);
   const submit = useMutation({
     mutationFn: async (auto: boolean) =>
       unwrap(await api.POST("/api/sittings/{id}/submit", { params: { path: { id: sitting.id } }, body: { auto } })),
     onSuccess: (view) => qc.setQueryData(["sitting", sitting.id], view),
-    onError: (e) => {
-      if (e instanceof ApiError && e.status === 409) void qc.invalidateQueries({ queryKey: ["sitting", sitting.id] });
+    onError: (e, auto) => {
+      if (e instanceof ApiError && e.status === 409) settle();
+      // A failed automatic submit: once the server's save grace has passed it
+      // settles an overdue sitting as a timeout on read, so read it back.
+      else if (auto) retry.current = window.setTimeout(settle, 4000);
     },
   });
   const timedOut = useRef(false);
@@ -74,22 +80,43 @@ function SittingScreen({ sitting, fetchedAt }: { sitting: S["SittingView"]; fetc
     }
   }, [left, submit]);
 
-  const save = useMutation({
-    mutationFn: async (v: { position: number; chosen: number[]; marked: boolean }) =>
-      unwrap(
-        await api.PUT("/api/sittings/{id}/answers/{position}", {
-          params: { path: { id: sitting.id, position: v.position } },
-          body: { chosen: v.chosen, marked: v.marked },
-        }),
-      ),
-    onError: (e) => {
-      // The server has closed the sitting: read it back and show the results.
-      if (e instanceof ApiError && e.status === 409) void qc.invalidateQueries({ queryKey: ["sitting", sitting.id] });
-    },
-  });
+  // Saves go one at a time, so they reach the server in order; changes made
+  // meanwhile wait per position, and only the latest of each is sent.
+  const pending = useRef(new Map<number, Mine>());
+  const sending = useRef(false);
+  const [saveError, setSaveError] = useState<unknown>(null);
+  const pump = async () => {
+    if (sending.current) return;
+    sending.current = true;
+    try {
+      for (;;) {
+        const next = pending.current.entries().next();
+        if (next.done) break;
+        const [position, v] = next.value;
+        pending.current.delete(position);
+        try {
+          unwrap(
+            await api.PUT("/api/sittings/{id}/answers/{position}", {
+              params: { path: { id: sitting.id, position } },
+              body: { chosen: v.chosen, marked: v.marked },
+            }),
+          );
+          setSaveError(null);
+        } catch (e) {
+          if (e instanceof ApiError && e.status === 409) {
+            pending.current.clear();
+            settle();
+          } else setSaveError(e);
+        }
+      }
+    } finally {
+      sending.current = false;
+    }
+  };
   const change = (position: number, next: Mine) => {
     setMine((m) => ({ ...m, [position]: next }));
-    save.mutate({ position, ...next });
+    pending.current.set(position, next);
+    void pump();
   };
 
   const list = qs.map((q) => mine[q.position]);
@@ -190,9 +217,7 @@ function SittingScreen({ sitting, fetchedAt }: { sitting: S["SittingView"]; fetc
                 </li>
               ))}
             </ul>
-            {save.error && !(save.error instanceof ApiError && save.error.status === 409) ? (
-              <p className="error">{message(save.error)}</p>
-            ) : null}
+            {saveError ? <p className="error">{message(saveError)}</p> : null}
             <div className="actions sitting-nav">
               <button className="secondary" disabled={at === 0} onClick={() => setAt(at - 1)}>
                 ← Previous
@@ -212,6 +237,7 @@ function SittingScreen({ sitting, fetchedAt }: { sitting: S["SittingView"]; fetc
 }
 
 export function SittingPage({ id }: { id: number }) {
+  const status = useStatus();
   const sitting = useQuery({
     queryKey: ["sitting", id],
     queryFn: async () => unwrap(await api.GET("/api/sittings/{id}", { params: { path: { id } } })),
@@ -235,5 +261,18 @@ export function SittingPage({ id }: { id: number }) {
     );
   }
   if (sitting.data.submitted) return <SittingResults sitting={sitting.data} />;
-  return <SittingScreen sitting={sitting.data} fetchedAt={sitting.dataUpdatedAt} />;
+  const shown = visibleError(sitting.error, isDown(status.error));
+  return (
+    <>
+      {shown ? (
+        <p className="error">
+          {shown}{" "}
+          <button className="link" onClick={() => window.location.reload()}>
+            Reload
+          </button>
+        </p>
+      ) : null}
+      <SittingScreen sitting={sitting.data} fetchedAt={sitting.dataUpdatedAt} />
+    </>
+  );
 }
