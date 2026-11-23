@@ -633,6 +633,8 @@ export interface components {
              * @description its score as a whole percentage, or null
              */
             last_percent: number | null;
+            /** @description the last submitted sitting was a resit */
+            last_resit: boolean;
             /**
              * Format: int64
              * @description right answers in the last submitted sitting, or null

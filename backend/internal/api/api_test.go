@@ -397,6 +397,14 @@ func TestTopicListsExams(t *testing.T) {
 	if x.LastRight == nil || *x.LastRight != 0 || x.LastCounted == nil || *x.LastCounted != 3 || x.LastPercent == nil || *x.LastPercent != 0 || x.LastAt == nil {
 		t.Fatalf("%+v", x)
 	}
+	if x.LastResit {
+		t.Fatalf("a first sitting is not a resit: %+v", x)
+	}
+	id = decode[exam.SittingStarted](t, tapi.Post(fmt.Sprintf("/api/papers/%d/sittings", paperID)).Body).SittingID
+	tapi.Post(fmt.Sprintf("/api/sittings/%d/submit", id), map[string]any{})
+	if x := decode[quiz.Detail](t, tapi.Get("/api/topics/docker").Body).Exams[0]; !x.LastResit {
+		t.Fatalf("a resit's row should say so: %+v", x)
+	}
 	if other := decode[quiz.Detail](t, tapi.Get("/api/topics/kubernetes").Body); other.Exams == nil || len(other.Exams) != 0 {
 		t.Fatalf("%+v", other.Exams)
 	}

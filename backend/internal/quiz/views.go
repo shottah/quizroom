@@ -181,6 +181,7 @@ type ExamRow struct {
 	LastCounted *int       `json:"last_counted" doc:"questions that counted in it, or null"`
 	LastPercent *int       `json:"last_percent" doc:"its score as a whole percentage, or null"`
 	LastAt      *time.Time `json:"last_at" doc:"when it was submitted, or null"`
+	LastResit   bool       `json:"last_resit" doc:"the last submitted sitting was a resit"`
 }
 
 // recentAnswers and recentQuizzes size the topic page's "lately" figures.
@@ -520,7 +521,7 @@ func (s *Service) examRows(ctx context.Context, topicID int64) ([]ExamRow, error
 	rows := make([]ExamRow, len(stats))
 	for i, x := range stats {
 		rows[i] = ExamRow{ID: x.ExamID, Code: x.Code, Name: x.Name, Papers: x.Papers, LastRight: x.LastRight,
-			LastCounted: x.LastCounted, LastAt: x.LastAt}
+			LastCounted: x.LastCounted, LastAt: x.LastAt, LastResit: x.LastResit}
 		if x.LastRight != nil && x.LastCounted != nil && *x.LastCounted > 0 {
 			p := int(math.Round(100 * float64(*x.LastRight) / float64(*x.LastCounted)))
 			rows[i].LastPercent = &p

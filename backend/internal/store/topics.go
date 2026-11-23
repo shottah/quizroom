@@ -213,6 +213,7 @@ type ExamRowStat struct {
 	LastRight   *int // nil until a sitting is submitted
 	LastCounted *int // the questions that counted: not flagged since
 	LastAt      *time.Time
+	LastResit   bool // the last submitted sitting was a resit
 }
 
 // TopicExamRows lists a topic's exams, oldest first, each with its paper count
@@ -221,10 +222,10 @@ func (s *Store) TopicExamRows(ctx context.Context, topicID int64) ([]ExamRowStat
 	rows, err := s.pool.Query(ctx, `
 		SELECT e.id, e.code, e.name,
 		  (SELECT count(*) FROM papers p WHERE p.exam_id = e.id)::int,
-		  l.right_n, l.counted_n, l.submitted_at
+		  l.right_n, l.counted_n, l.submitted_at, COALESCE(l.resit, false)
 		FROM exams e
 		LEFT JOIN LATERAL (
-		  SELECT si.submitted_at,
+		  SELECT si.submitted_at, si.resit,
 		    (SELECT count(*) FROM sitting_answers sa JOIN questions q ON q.id = sa.question_id
 		       WHERE sa.sitting_id = si.id AND q.status <> 'flagged' AND sa.correct)::int AS right_n,
 		    (SELECT count(*) FROM sitting_answers sa JOIN questions q ON q.id = sa.question_id
@@ -240,7 +241,7 @@ func (s *Store) TopicExamRows(ctx context.Context, topicID int64) ([]ExamRowStat
 	out := []ExamRowStat{}
 	for rows.Next() {
 		var r ExamRowStat
-		if err := rows.Scan(&r.ExamID, &r.Code, &r.Name, &r.Papers, &r.LastRight, &r.LastCounted, &r.LastAt); err != nil {
+		if err := rows.Scan(&r.ExamID, &r.Code, &r.Name, &r.Papers, &r.LastRight, &r.LastCounted, &r.LastAt, &r.LastResit); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

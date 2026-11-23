@@ -14,7 +14,7 @@ import { recentReading } from "../lib/summary";
 function examLine(x: S["ExamRow"]): string {
   const parts = [x.code, x.name, plural(x.papers, "paper", "papers")];
   if (x.last_right !== null && x.last_counted !== null && x.last_percent !== null)
-    parts.push(`last ${x.last_right} / ${x.last_counted} (${x.last_percent}%)`);
+    parts.push(`last ${x.last_right} / ${x.last_counted} (${x.last_percent}%)${x.last_resit ? " · resit" : ""}`);
   return parts.join(" · ");
 }
 

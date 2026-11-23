@@ -591,6 +591,10 @@
               "null"
             ]
           },
+          "last_resit": {
+            "description": "the last submitted sitting was a resit",
+            "type": "boolean"
+          },
           "last_right": {
             "description": "right answers in the last submitted sitting, or null",
             "format": "int64",
@@ -615,7 +619,8 @@
           "last_right",
           "last_counted",
           "last_percent",
-          "last_at"
+          "last_at",
+          "last_resit"
         ],
         "type": "object"
       },
