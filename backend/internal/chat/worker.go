@@ -256,10 +256,14 @@ func (w *Worker) compose(ctx context.Context, results []callResult, secondErr er
 			for _, sec := range e.Sections {
 				n += sec.Questions
 			}
+			sections := fmt.Sprintf("%d sections", len(e.Sections))
+			if len(e.Sections) == 1 {
+				sections = "1 section"
+			}
 			if r.replaced {
-				lines = append(lines, fmt.Sprintf("Updated the %s rubric: %d sections, %d questions a paper.", e.Code, len(e.Sections), n))
+				lines = append(lines, fmt.Sprintf("Updated the %s rubric: %s, %d questions a paper.", e.Code, sections, n))
 			} else {
-				lines = append(lines, fmt.Sprintf("Set up exam %s in %s: %d sections, %d questions a paper.", e.Code, topicBySlug[e.Topic], len(e.Sections), n))
+				lines = append(lines, fmt.Sprintf("Set up exam %s in %s: %s, %d questions a paper.", e.Code, topicBySlug[e.Topic], sections, n))
 			}
 		}
 		for _, m := range r.mistakes {

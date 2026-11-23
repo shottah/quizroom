@@ -646,7 +646,10 @@ func TestWorkerSetsUpExam(t *testing.T) {
 	f = newFakeRunner(t, claudeJSON(t, fix))
 	_, _ = (&chat.Service{St: st}).Send(ctx, "fix the sections", store.PageContext{Page: "home"})
 	_, _ = worker(st, f).ProcessOne(ctx)
-	if got := lastMessage(t, st); !strings.HasSuffix(got, "Updated the EX-100 rubric: 1 sections, 5 questions a paper.") {
+	if got := lastMessage(t, st); strings.Contains(got, "1 sections") {
+		t.Fatalf("%q", got)
+	}
+	if got := lastMessage(t, st); !strings.HasSuffix(got, "Updated the EX-100 rubric: 1 section, 5 questions a paper.") {
 		t.Fatalf("assistant message %q", got)
 	}
 }
