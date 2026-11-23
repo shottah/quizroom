@@ -16,9 +16,11 @@ type ClaudeError struct{ Message string }
 
 func (e ClaudeError) Error() string { return "Claude reported an error: " + e.Message }
 
-// ParseOutput reads `claude -p --output-format json` output: the structured
-// reply and the cost (non-zero only when an API key is in use).
-func ParseOutput(stdout string) (format.Reply, float64, error) {
+// ParseStructured reads `claude -p --output-format json` output: the
+// structured reply as a T, and the cost (non-zero only when an API key is in
+// use).
+func ParseStructured[T any](stdout string) (T, float64, error) {
+	var zero T
 	var out struct {
 		IsError          bool             `json:"is_error"`
 		Result           string           `json:"result"`
@@ -26,21 +28,26 @@ func ParseOutput(stdout string) (format.Reply, float64, error) {
 		TotalCostUSD     float64          `json:"total_cost_usd"`
 	}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(stdout)), &out); err != nil {
-		return format.Reply{}, 0, ErrFormat
+		return zero, 0, ErrFormat
 	}
 	if out.IsError {
 		msg := strings.TrimSpace(out.Result)
 		if msg == "" {
-			return format.Reply{}, out.TotalCostUSD, ErrFormat
+			return zero, out.TotalCostUSD, ErrFormat
 		}
-		return format.Reply{}, out.TotalCostUSD, ClaudeError{Message: msg}
+		return zero, out.TotalCostUSD, ClaudeError{Message: msg}
 	}
 	if out.StructuredOutput == nil {
-		return format.Reply{}, out.TotalCostUSD, ErrFormat
+		return zero, out.TotalCostUSD, ErrFormat
 	}
-	var r format.Reply
+	var r T
 	if err := json.Unmarshal(*out.StructuredOutput, &r); err != nil {
-		return format.Reply{}, out.TotalCostUSD, ErrFormat
+		return zero, out.TotalCostUSD, ErrFormat
 	}
 	return r, out.TotalCostUSD, nil
+}
+
+// ParseOutput reads a chat reply: ParseStructured for a format.Reply.
+func ParseOutput(stdout string) (format.Reply, float64, error) {
+	return ParseStructured[format.Reply](stdout)
 }

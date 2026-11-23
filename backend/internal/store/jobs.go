@@ -17,11 +17,11 @@ var ErrNotRetryable = errors.New("only a failed job can be retried")
 // retryShown is how much of the original message a retry's card repeats.
 const retryShown = 80
 
-const jobCols = `id, status, request, result, error, created_at`
+const jobCols = `id, status, request, result, error, created_at, progress`
 
 func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 	var j Job
-	err := row.Scan(&j.ID, &j.Status, &j.Request, &j.Result, &j.Error, &j.CreatedAt)
+	err := row.Scan(&j.ID, &j.Status, &j.Request, &j.Result, &j.Error, &j.CreatedAt, &j.Progress)
 	return j, err
 }
 
@@ -126,9 +126,16 @@ func (s *Store) FailJob(ctx context.Context, id int64, msg string) error {
 	return s.finish(ctx, id, "failed", nil, msg, msg)
 }
 
-// RequeueJob puts a job back in the queue (the runner was busy).
+// RequeueJob puts a job back in the queue (the runner was busy). It starts
+// again from the beginning, so its progress is cleared.
 func (s *Store) RequeueJob(ctx context.Context, id int64) error {
-	_, err := s.pool.Exec(ctx, `UPDATE jobs SET status = 'queued', started_at = NULL WHERE id = $1`, id)
+	_, err := s.pool.Exec(ctx, `UPDATE jobs SET status = 'queued', started_at = NULL, progress = '' WHERE id = $1`, id)
+	return err
+}
+
+// SetJobProgress records what a running job is doing now.
+func (s *Store) SetJobProgress(ctx context.Context, id int64, text string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE jobs SET progress = $2 WHERE id = $1`, id, text)
 	return err
 }
 
@@ -173,6 +180,20 @@ func (s *Store) PendingJobWithText(ctx context.Context, text string) (*int64, er
 	var id int64
 	err := s.pool.QueryRow(ctx, `SELECT id FROM jobs WHERE status IN ('queued', 'running') AND request->>'text' = $1
 		ORDER BY id LIMIT 1`, text).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &id, nil
+}
+
+// PendingPaperJob is a queued or running paper job for the exam, or nil.
+func (s *Store) PendingPaperJob(ctx context.Context, examID int64) (*int64, error) {
+	var id int64
+	err := s.pool.QueryRow(ctx, `SELECT id FROM jobs WHERE status IN ('queued', 'running')
+		AND request->>'kind' = $1 AND (request->>'exam_id')::bigint = $2 ORDER BY id LIMIT 1`, JobPaper, examID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

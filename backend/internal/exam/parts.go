@@ -1,5 +1,6 @@
-// Package exam holds the pure, database-free building blocks of an exam
-// paper: how it is split into writing calls and how it is put in order.
+// Package exam is the exam flow: the pure, database-free planning of a paper
+// (how it is split into writing calls and how it is put in order) and the
+// service behind the exam pages.
 package exam
 
 import (

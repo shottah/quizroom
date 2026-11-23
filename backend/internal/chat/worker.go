@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -21,7 +22,8 @@ const (
 	FollowupNew    = "Write 15 more questions for %s, spread across difficulties 1–6, different from the ones you just wrote."
 )
 
-// Worker processes chat jobs one at a time.
+// Worker processes jobs one at a time: chat messages and button presses, and
+// exam papers.
 type Worker struct {
 	St     *store.Store
 	Runner *Client
@@ -127,17 +129,16 @@ func (w *Worker) ProcessOne(ctx context.Context) (bool, error) {
 	if err != nil || job == nil {
 		return false, err
 	}
+	if job.Request.Kind == store.JobPaper {
+		return true, w.paper(ctx, job)
+	}
 	history, err := w.St.ChatHistoryBefore(ctx, job.ID, 10)
 	if err != nil {
 		return true, w.St.FailJob(ctx, job.ID, userMessage(err))
 	}
 	first, err := w.call(ctx, job, history, job.Request.Text)
 	if errors.Is(err, ErrBusy) {
-		if rerr := w.St.RequeueJob(ctx, job.ID); rerr != nil {
-			return true, rerr
-		}
-		w.sleep(5 * time.Second)
-		return true, nil
+		return true, w.requeue(ctx, job.ID)
 	}
 	if err != nil {
 		return true, w.St.FailJob(ctx, job.ID, userMessage(err))
@@ -167,12 +168,50 @@ func (w *Worker) ProcessOne(ctx context.Context) (bool, error) {
 	return true, w.St.FinishJob(ctx, job.ID, res, text)
 }
 
+// requeue puts a job back in the queue because the runner was busy, then
+// waits a little before the next claim.
+func (w *Worker) requeue(ctx context.Context, id int64) error {
+	if err := w.St.RequeueJob(ctx, id); err != nil {
+		return err
+	}
+	w.sleep(5 * time.Second)
+	return nil
+}
+
+// run makes one Claude call through the runner with the learner's model, for
+// any kind of job, and returns claude's stdout once the call has exited
+// cleanly with a structured reply. A busy runner is ErrBusy; a failed run, a
+// rejected credential or output without a structured reply is an error the
+// chat can show.
+func (w *Worker) run(ctx context.Context, system, prompt string, schema []byte) (string, error) {
+	settings, err := w.St.Settings(ctx)
+	if err != nil {
+		return "", err
+	}
+	resp, err := w.Runner.Call(ctx, runner.Request{System: system, Prompt: prompt,
+		Schema: schema, Model: settings.Model, TimeoutS: runner.DefaultTimeoutS})
+	if err != nil {
+		return "", err
+	}
+	_, _, perr := ParseStructured[json.RawMessage](resp.Stdout)
+	if resp.ExitCode != 0 {
+		var ce ClaudeError
+		if errors.As(perr, &ce) {
+			return "", ce
+		}
+		if looksLikeAuth(resp.Stderr) {
+			return "", ClaudeError{Message: firstLine(resp.Stderr)}
+		}
+		return "", exitError{resp.ExitCode}
+	}
+	if perr != nil {
+		return "", perr
+	}
+	return resp.Stdout, nil
+}
+
 func (w *Worker) call(ctx context.Context, job *store.Job, history []store.ChatMessage, text string) (callResult, error) {
 	snap, err := BuildSnapshot(ctx, w.St, job.Request.Page)
-	if err != nil {
-		return callResult{}, err
-	}
-	settings, err := w.St.Settings(ctx)
 	if err != nil {
 		return callResult{}, err
 	}
@@ -180,24 +219,13 @@ func (w *Worker) call(ctx context.Context, job *store.Job, history []store.ChatM
 	if err != nil {
 		return callResult{}, err
 	}
-	resp, err := w.Runner.Call(ctx, runner.Request{System: System(), Prompt: BuildPrompt(snap, history, text),
-		Schema: schema, Model: settings.Model, TimeoutS: runner.DefaultTimeoutS})
+	stdout, err := w.run(ctx, System(), BuildPrompt(snap, history, text), schema)
 	if err != nil {
 		return callResult{}, err
 	}
-	reply, cost, perr := ParseOutput(resp.Stdout)
-	if resp.ExitCode != 0 {
-		var ce ClaudeError
-		if errors.As(perr, &ce) {
-			return callResult{}, ce
-		}
-		if looksLikeAuth(resp.Stderr) {
-			return callResult{}, ClaudeError{Message: firstLine(resp.Stderr)}
-		}
-		return callResult{}, exitError{resp.ExitCode}
-	}
-	if perr != nil {
-		return callResult{}, perr
+	reply, cost, err := ParseOutput(stdout)
+	if err != nil {
+		return callResult{}, err
 	}
 	known, err := w.St.Known(ctx)
 	if err != nil {

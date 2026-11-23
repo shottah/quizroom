@@ -201,6 +201,13 @@ type PageContext struct {
 	Order      []int  `json:"order,omitempty" doc:"the option IDs in the order they were shown, so A, B, C… mean what the learner saw"`
 }
 
+// Job kinds. A chat job (a typed message or a "write questions" press) has
+// no kind.
+const (
+	JobPaper   = "paper"   // writes a whole exam paper
+	JobDebrief = "debrief" // writes the debrief of a submitted sitting
+)
+
 type JobRequest struct {
 	Text     string      `json:"text"`
 	Page     PageContext `json:"page"`
@@ -208,6 +215,10 @@ type JobRequest struct {
 	// Generate marks a "write questions" button press, so the topic's
 	// question bank can say Claude is writing.
 	Generate bool `json:"generate,omitempty"`
+	// Kind is JobPaper, JobDebrief, or "" for a chat job.
+	Kind      string `json:"kind,omitempty"`
+	ExamID    int64  `json:"exam_id,omitempty"`    // the exam a paper job writes for
+	SittingID int64  `json:"sitting_id,omitempty"` // the sitting a debrief job is for
 }
 
 type JobResult struct {
@@ -224,6 +235,7 @@ type Job struct {
 	Result    *JobResult `json:"result"`
 	Error     string     `json:"error"`
 	CreatedAt time.Time  `json:"created_at"`
+	Progress  string     `json:"progress"` // what a long job is doing now, such as "Writing EX-100 paper 2: part 3 of 8"
 }
 
 type ChatMessage struct {

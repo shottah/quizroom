@@ -172,6 +172,31 @@ func head(s string, n int) string {
 	return string([]rune(s)[:n])
 }
 
+// resolveTags turns Claude's options into stored ones: an option tagged m<id>
+// carries that mistake's ID, and one tagged with a new mistake's key the ID
+// newIDs gives the key. tags are the question's distinct mistake IDs, in
+// option order.
+func resolveTags(options []format.Option, newIDs map[string]int64) (opts []Option, tags []int64) {
+	opts = make([]Option, len(options))
+	tags = []int64{}
+	seen := map[int64]bool{}
+	for i, o := range options {
+		var mid int64
+		switch {
+		case strings.HasPrefix(o.Mistake, "m"):
+			mid, _ = strconv.ParseInt(o.Mistake[1:], 10, 64)
+		case strings.HasPrefix(o.Mistake, "n"):
+			mid = newIDs[o.Mistake]
+		}
+		opts[i] = Option{Text: o.Text, Correct: o.Correct, Explanation: o.Explanation, MistakeID: mid}
+		if mid != 0 && !seen[mid] {
+			seen[mid] = true
+			tags = append(tags, mid)
+		}
+	}
+	return opts, tags
+}
+
 // ApplyReply stores a checked reply in one transaction: the new topic (with
 // its subtopics and rating), the new mistakes, and the questions. A question
 // whose stem already exists in its topic is dropped as a duplicate.
@@ -271,23 +296,7 @@ func (s *Store) ApplyReply(ctx context.Context, jobID int64, c format.Clean, at 
 				dropped = append(dropped, format.Dropped{What: "question: " + head(q.Stem, 60), Reason: format.ReasonUnknown})
 				continue
 			}
-			opts := make([]Option, len(q.Options))
-			tags := []int64{}
-			seen := map[int64]bool{}
-			for i, o := range q.Options {
-				var mid int64
-				switch {
-				case strings.HasPrefix(o.Mistake, "m"):
-					mid, _ = strconv.ParseInt(o.Mistake[1:], 10, 64)
-				case strings.HasPrefix(o.Mistake, "n"):
-					mid = newIDs[o.Mistake]
-				}
-				opts[i] = Option{Text: o.Text, Correct: o.Correct, Explanation: o.Explanation, MistakeID: mid}
-				if mid != 0 && !seen[mid] {
-					seen[mid] = true
-					tags = append(tags, mid)
-				}
-			}
+			opts, tags := resolveTags(q.Options, newIDs)
 			row := tx.QueryRow(ctx, `INSERT INTO questions (topic_id, subtopic_id, kind, stem, stem_key, code, code_lang, difficulty, b, options, mistake_ids, job_id, created_at)
 				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 				ON CONFLICT (topic_id, stem_key) DO NOTHING RETURNING `+questionCols,
