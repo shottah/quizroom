@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -230,9 +231,9 @@ func TestSittingLookAlikes(t *testing.T) {
 	like := func(of store.Question, stem string) store.DebriefLookAlike {
 		return store.DebriefLookAlike{MirrorsID: of.ID, SubtopicID: of.SubtopicID, Question: lookAlike(stem)}
 	}
-	apply := func(sittingID, jobID int64, las ...store.DebriefLookAlike) []store.Question {
+	apply := func(sittingID, jobID int64, text string, las ...store.DebriefLookAlike) []store.Question {
 		t.Helper()
-		added, dropped, err := st.ApplyDebrief(ctx, sittingID, jobID, "Debrief.", nil, las, nil, now.Add(5*time.Hour))
+		added, dropped, err := st.ApplyDebrief(ctx, sittingID, jobID, text, nil, las, nil, now.Add(5*time.Hour))
 		if err != nil || len(dropped) != 0 || len(added) != len(las) {
 			t.Fatalf("added %d, dropped %+v, %v", len(added), dropped, err)
 		}
@@ -243,9 +244,10 @@ func TestSittingLookAlikes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	apply(first.ID, chatJob, like(qs[1], "Mirrors question 2, from a chat job?"))
-	mine := apply(first.ID, firstJob, like(qs[3], "Mirrors question 4?"), like(qs[0], "Mirrors question 1?"), like(qs[2], "Mirrors question 3?"))
-	theirs := apply(resit.ID, resitJob, like(qs[1], "The resit's, mirroring question 2?"))
+	// With no debrief text, so the sitting's own debrief can still follow.
+	apply(first.ID, chatJob, "", like(qs[1], "Mirrors question 2, from a chat job?"))
+	mine := apply(first.ID, firstJob, "Debrief.", like(qs[3], "Mirrors question 4?"), like(qs[0], "Mirrors question 1?"), like(qs[2], "Mirrors question 3?"))
+	theirs := apply(resit.ID, resitJob, "Debrief.", like(qs[1], "The resit's, mirroring question 2?"))
 	if _, _, err := st.ApplyReply(ctx, firstJob, format.Clean{Questions: []format.Question{lookAlike("Mirrors nothing?")}}, now); err != nil {
 		t.Fatal(err)
 	}
@@ -399,6 +401,48 @@ func TestApplyDebriefWaitsForAFlag(t *testing.T) {
 	}
 	if ms, _ := st.Mistakes(ctx, ex.TopicID); len(ms) != 0 {
 		t.Fatalf("mistakes %+v", ms)
+	}
+}
+
+// A sitting has one debrief: once its text is stored, another debrief of it
+// (a retry after a restart cut the first job short, or two presses at once)
+// is refused and stores nothing.
+func TestApplyDebriefRefusesSecond(t *testing.T) {
+	st, _ := storetest.Open(t)
+	ex := paperExam(t, st)
+	papers, all := sittingPapers(t, st, ex, 1)
+	qs := all[0]
+	s, answers, job := debriefed(t, st, papers[0], qs, now, 2, 4)
+	at := s.SubmittedAt.Add(5 * time.Minute)
+	first, _, err := st.ApplyDebrief(ctx, s.ID, job, "Read the qualifiers first.",
+		[]store.DebriefMistake{{Key: "c1:n1", AnswerID: answers[1].ID, SubtopicID: qs[1].SubtopicID, Belief: "a read replica takes writes", Correction: "only the primary takes writes"}},
+		[]store.DebriefLookAlike{{MirrorsID: qs[1].ID, SubtopicID: qs[1].SubtopicID, Question: lookAlike("A look-alike of question 2?", "c1:n1")}},
+		[]store.Dispute{{Position: 5, QuestionID: qs[4].ID, Reason: "Option B also meets the requirements."}}, at)
+	if err != nil || len(first) != 1 {
+		t.Fatalf("first debrief: added %d, %v", len(first), err)
+	}
+	stored, _ := st.Sitting(ctx, s.ID)
+	before, _ := st.Mistakes(ctx, ex.TopicID)
+	stems := stemCount(t, st, "example")
+
+	added, dropped, err := st.ApplyDebrief(ctx, s.ID, job, "A second debrief.",
+		[]store.DebriefMistake{{Key: "c1:n1", AnswerID: answers[3].ID, SubtopicID: qs[3].SubtopicID, Belief: "a bigger instance is always faster", Correction: "measure it first"}},
+		[]store.DebriefLookAlike{{MirrorsID: qs[3].ID, SubtopicID: qs[3].SubtopicID, Question: lookAlike("A second debrief's look-alike of question 4?", "c1:n1")}},
+		[]store.Dispute{{Position: 1, QuestionID: qs[0].ID, Reason: "A second debrief's dispute."}}, at.Add(time.Hour))
+	if !errors.Is(err, store.ErrDebriefStored) || err.Error() != "this sitting already has its debrief" || added != nil || dropped != nil {
+		t.Fatalf("a second debrief: added %d, dropped %+v, %v; want ErrDebriefStored", len(added), dropped, err)
+	}
+	if got, _ := st.Sitting(ctx, s.ID); !reflect.DeepEqual(got, stored) {
+		t.Fatalf("the sitting after a refused debrief %+v, want %+v", got, stored)
+	}
+	if got, _ := st.Mistakes(ctx, ex.TopicID); !reflect.DeepEqual(got, before) {
+		t.Fatalf("the mistakes after a refused debrief %+v, want %+v", got, before)
+	}
+	if got := stemCount(t, st, "example"); got != stems {
+		t.Fatalf("%d questions after a refused debrief, want %d", got, stems)
+	}
+	if got, _ := st.SittingLookAlikes(ctx, s.ID); !slices.Equal(ids(got), ids(first)) {
+		t.Fatalf("the sitting's look-alikes %v, want the first debrief's %v", ids(got), ids(first))
 	}
 }
 

@@ -3,7 +3,10 @@ package chat_test
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +14,7 @@ import (
 	"quizroom/internal/chat"
 	"quizroom/internal/exam"
 	"quizroom/internal/format"
+	"quizroom/internal/runner"
 	"quizroom/internal/store"
 	"quizroom/internal/store/storetest"
 )
@@ -377,6 +381,99 @@ func TestDebriefChatLine(t *testing.T) {
 		}
 		if got, want := lastMessage(t, s.st), "Your EX-100 paper 1 debrief is ready: 1 look-alike to drill. 1 new mistake added to your list."; got != want {
 			t.Fatalf("assistant message %q, want %q", got, want)
+		}
+	})
+}
+
+// A sitting has one debrief. A debrief job for a sitting that already has its
+// debrief text finishes, stores nothing and says so.
+func TestDebriefOfADebriefedSitting(t *testing.T) {
+	const already = "This sitting already has its debrief."
+	t.Run("a retry after a restart cut the first job short", func(t *testing.T) {
+		s := sit(t, "RWW") // misses 2 and 3
+		// The first job stored its debrief, then a restart failed it before
+		// it finished, and the learner pressed Retry.
+		if j, _ := s.st.ClaimJob(ctx); j == nil || j.ID != s.job {
+			t.Fatalf("claimed %+v, want job %d", j, s.job)
+		}
+		first, _, err := s.st.ApplyDebrief(ctx, s.id, s.job, "You read past the qualifiers.", nil,
+			[]store.DebriefLookAlike{{MirrorsID: s.qs[1].ID, SubtopicID: s.qs[1].SubtopicID, Question: s.like(2, "A look-alike of question 2?").Question}}, nil, time.Now())
+		if err != nil || len(first) != 1 {
+			t.Fatalf("first debrief: added %d, %v", len(first), err)
+		}
+		if n, err := s.st.RecoverJobs(ctx); err != nil || n != 1 {
+			t.Fatalf("recovered %d, %v", n, err)
+		}
+		retry, err := (&exam.Service{St: s.st}).RequestDebrief(ctx, s.id)
+		if err != nil || retry == s.job {
+			t.Fatalf("retry job %d, %v", retry, err)
+		}
+		stems := dockerStems(t, s.st)
+
+		f := newFakeRunner(t, debriefJSON(t, format.DebriefReply{Debrief: "A second debrief.", LookAlikes: s.likes(2, 3)}))
+		if ok, err := worker(s.st, f).ProcessOne(ctx); !ok || err != nil {
+			t.Fatalf("ProcessOne = %v, %v", ok, err)
+		}
+		if len(f.requests) != 0 {
+			t.Fatalf("%d calls to Claude for a sitting already debriefed", len(f.requests))
+		}
+		if job, _ := s.st.Job(ctx, retry); job.Status != "done" || job.Result == nil || job.Result.Added != 0 || job.Result.Reply != already {
+			t.Fatalf("job %+v result %+v", job, job.Result)
+		}
+		if got := lastMessage(t, s.st); got != already {
+			t.Fatalf("assistant message %q", got)
+		}
+		if got, _ := s.st.Sitting(ctx, s.id); got.Debrief != "You read past the qualifiers." {
+			t.Fatalf("debrief %q", got.Debrief)
+		}
+		if got, want := s.lookAlikes(t), s.mirrored(2); fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Fatalf("look-alikes mirror %v, want only the first debrief's %v", got, want)
+		}
+		if n := dockerStems(t, s.st); n != stems {
+			t.Fatalf("%d questions in Docker, want %d", n, stems)
+		}
+		if r := s.view(t).Results; r.Debrief.Status != "done" || r.Debrief.Text != "You read past the qualifiers." || r.LookAlikes != 1 {
+			t.Fatalf("results %+v", r)
+		}
+	})
+
+	t.Run("another debrief stored while Claude was writing", func(t *testing.T) {
+		s := sit(t, "RWW")
+		stems := dockerStems(t, s.st)
+		la := s.likes(2, 3)
+		la[0].Question.Options[1].Mistake = "n1"
+		out := debriefJSON(t, format.DebriefReply{Debrief: "A second debrief.", LookAlikes: la,
+			NewMistakes: []format.ExamMistake{{Key: "n1", Question: 2, Belief: "a healthcheck alone makes depends_on wait", Correction: "only with condition: service_healthy"}}})
+		srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			if _, _, err := s.st.ApplyDebrief(ctx, s.id, 0, "Another debrief.", nil, nil, nil, time.Now()); err != nil {
+				t.Errorf("the other debrief: %v", err)
+			}
+			_ = json.NewEncoder(rw).Encode(runner.Response{Stdout: out})
+		}))
+		defer srv.Close()
+		w := &chat.Worker{St: s.st, Runner: &chat.Client{BaseURL: srv.URL}, Sleep: func(time.Duration) {}}
+		if ok, err := w.ProcessOne(ctx); !ok || err != nil {
+			t.Fatalf("ProcessOne = %v, %v", ok, err)
+		}
+		if job, _ := s.st.Job(ctx, s.job); job.Status != "done" || job.Result == nil || job.Result.Added != 0 || job.Result.Reply != already ||
+			math.Abs(job.Result.CostUSD-0.02) > 1e-9 {
+			t.Fatalf("job %+v result %+v", job, job.Result)
+		}
+		if got := lastMessage(t, s.st); got != already {
+			t.Fatalf("assistant message %q", got)
+		}
+		if got, _ := s.st.Sitting(ctx, s.id); got.Debrief != "Another debrief." {
+			t.Fatalf("debrief %q", got.Debrief)
+		}
+		if got := s.lookAlikes(t); len(got) != 0 {
+			t.Fatalf("look-alikes stored: %v", got)
+		}
+		if n := dockerStems(t, s.st); n != stems {
+			t.Fatalf("%d questions in Docker, want %d", n, stems)
+		}
+		if ms := s.examMistakes(t); len(ms) != 0 {
+			t.Fatalf("mistakes stored: %+v", ms)
 		}
 	})
 }

@@ -26,6 +26,11 @@ const (
 // msgDebriefEmpty fails a debrief job whose first call never wrote the debrief.
 const msgDebriefEmpty = "Claude's debrief came back empty, so nothing was stored. Press Retry."
 
+// msgDebriefStored finishes a debrief job for a sitting that already has its
+// debrief: a retry after a restart cut the first job short once it was
+// stored, or two presses at once.
+const msgDebriefStored = "This sitting already has its debrief."
+
 // Question statuses: a question flagged as wrong (in a paper, a voided one),
 // and a paper's question not sat yet.
 const (
@@ -251,7 +256,8 @@ func examMistakes(ms []store.Mistake) int {
 // debriefStart loads a submitted sitting with its answers and questions, the
 // exam, its topic's subtopics and mistakes, and what the look-alikes are
 // checked against. The misses are the wrong answers, unanswered ones
-// included, to questions not voided.
+// included, to questions not voided. A sitting that already has its debrief
+// gives store.ErrDebriefStored, before any call to Claude.
 func (w *Worker) debriefStart(ctx context.Context, sittingID int64) (debriefPlan, error) {
 	d := debriefPlan{answers: map[int]store.SittingAnswer{}, items: map[int]DebriefItem{}}
 	c := &d.call
@@ -261,6 +267,9 @@ func (w *Worker) debriefStart(ctx context.Context, sittingID int64) (debriefPlan
 	}
 	if c.Sitting.SubmittedAt == nil {
 		return d, exam.ErrNotSubmitted
+	}
+	if c.Sitting.Debrief != "" {
+		return d, store.ErrDebriefStored
 	}
 	p, err := w.St.Paper(ctx, c.Sitting.PaperID)
 	if err != nil {
@@ -375,10 +384,18 @@ func chunks(positions []int, n int) [][]int {
 // the whole debrief: later calls see the earlier ones' and may tag with them.
 // Everything is stored in one transaction at the end. Any other runner or
 // Claude error fails the job, and a busy runner requeues it to start again;
-// either way nothing is stored.
+// either way nothing is stored. A sitting has one debrief: when it already
+// has its debrief, before the calls or by the time they're stored, the job
+// finishes with msgDebriefStored and stores nothing.
 func (w *Worker) debrief(ctx context.Context, job *store.Job) error {
 	fail := func(err error) error { return w.St.FailJob(ctx, job.ID, userMessage(err)) }
+	stored := func(cost float64) error {
+		return w.St.FinishJob(ctx, job.ID, store.JobResult{Dropped: []string{}, CostUSD: cost, Reply: msgDebriefStored}, msgDebriefStored)
+	}
 	d, err := w.debriefStart(ctx, job.Request.SittingID)
+	if errors.Is(err, store.ErrDebriefStored) {
+		return stored(0)
+	}
 	if err != nil {
 		return fail(err)
 	}
@@ -465,6 +482,9 @@ func (w *Worker) debrief(ctx context.Context, job *store.Job) error {
 	}
 
 	added, _, err := w.St.ApplyDebrief(ctx, c.Sitting.ID, job.ID, text, ms, las, disputes, time.Now().UTC())
+	if errors.Is(err, store.ErrDebriefStored) {
+		return stored(cost)
+	}
 	if err != nil {
 		return fail(err)
 	}

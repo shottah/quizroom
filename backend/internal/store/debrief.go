@@ -13,6 +13,10 @@ import (
 	"quizroom/internal/rating"
 )
 
+// ErrDebriefStored is a debrief of a sitting that already has its debrief
+// text. A sitting has one debrief.
+var ErrDebriefStored = errors.New("this sitting already has its debrief")
+
 // DebriefMistake is a new mistake from a sitting's debrief and the miss it
 // explains: that sitting answer, and its question's subtopic. Key is unique
 // across the whole debrief, so look-alikes from any of its calls can be
@@ -31,9 +35,12 @@ type DebriefLookAlike struct {
 }
 
 // ApplyDebrief stores a submitted sitting's whole debrief in one transaction.
-// First it locks the misses' questions against a flag: a look-alike or
-// mistake whose miss is flagged by then is dropped, so neither it nor its hit
-// is stored, and a flag that comes after finds the look-alikes stored here.
+// A sitting has one debrief: one that already has its debrief text gets
+// ErrDebriefStored and nothing is stored, and the sitting's lock makes a
+// second debrief wait for the first and then see its text. First it locks the
+// misses' questions against a flag: a look-alike or mistake whose miss is
+// flagged by then is dropped, so neither it nor its hit is stored, and a flag
+// that comes after finds the look-alikes stored here.
 // Each mistake is inserted with source exam; a belief already in the topic
 // (case-insensitive) is reused instead. Each gets a hit linked to the sitting
 // answer it explains, at the sitting's submitted_at, once per mistake and
@@ -53,13 +60,17 @@ func (s *Store) ApplyDebrief(ctx context.Context, sittingID, jobID int64, text s
 		added, dropped = nil, nil
 		var submitted *time.Time
 		var topicID int64
-		if err := tx.QueryRow(ctx, `SELECT s.submitted_at, e.topic_id FROM sittings s
+		var stored string
+		if err := tx.QueryRow(ctx, `SELECT s.submitted_at, s.debrief, e.topic_id FROM sittings s
 			JOIN papers p ON p.id = s.paper_id JOIN exams e ON e.id = p.exam_id
-			WHERE s.id = $1 FOR UPDATE OF s`, sittingID).Scan(&submitted, &topicID); err != nil {
+			WHERE s.id = $1 FOR UPDATE OF s`, sittingID).Scan(&submitted, &stored, &topicID); err != nil {
 			return notFound(err)
 		}
 		if submitted == nil {
 			return fmt.Errorf("sitting %d hasn't been submitted, so it can't be debriefed", sittingID)
+		}
+		if stored != "" {
+			return ErrDebriefStored
 		}
 		flaggedAnswer, flaggedQuestion, err := lockMisses(ctx, tx, sittingID, ms, las)
 		if err != nil {
