@@ -138,6 +138,10 @@ func Register(a huma.API, d Deps) {
 
 	huma.Register(a, op("get-topic", http.MethodGet, "/api/topics/{slug}", "A topic's skill history, subtopics and mistakes"),
 		func(ctx context.Context, in *slugIn) (*body[quiz.Detail], error) {
+			// The page shows each exam's last score, so an overdue sitting settles first.
+			if err := d.Exam.Settle(ctx); err != nil {
+				return nil, fail(err)
+			}
 			return out(d.Quiz.Detail(ctx, in.Slug))
 		})
 

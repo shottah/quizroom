@@ -419,3 +419,24 @@ func TestJobViewShowsKindAndProgress(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 }
+
+func TestTopicSettlesOverdueSitting(t *testing.T) {
+	st := storetest.New(t)
+	now := time.Now()
+	_, tapi := humatest.New(t, api.Config())
+	api.Register(tapi, api.Deps{
+		Quiz: &quiz.Service{St: st}, Chat: &chat.Service{St: st}, Store: st,
+		Exam:   &exam.Service{St: st, Now: func() time.Time { return now }},
+		Runner: &chat.Client{BaseURL: "http://127.0.0.1:1"},
+	})
+	_, paperID := seedPaper(t, st)
+	tapi.Post(fmt.Sprintf("/api/papers/%d/sittings", paperID))
+	if d := decode[quiz.Detail](t, tapi.Get("/api/topics/docker").Body); d.Exams[0].LastRight != nil {
+		t.Fatalf("an open sitting has a score: %+v", d.Exams[0])
+	}
+	now = now.Add(130*time.Minute + exam.SaveGrace + time.Second)
+	d := decode[quiz.Detail](t, tapi.Get("/api/topics/docker").Body)
+	if x := d.Exams[0]; x.LastRight == nil || x.LastCounted == nil || *x.LastCounted != 3 || x.LastAt == nil {
+		t.Fatalf("the timed-out sitting's score: %+v", x)
+	}
+}

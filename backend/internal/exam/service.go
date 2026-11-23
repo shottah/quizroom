@@ -105,7 +105,7 @@ func (s *Service) WritePaper(ctx context.Context, examID int64) (jobID int64, er
 
 // Exam is the exam page, after settling overdue sittings.
 func (s *Service) Exam(ctx context.Context, id int64) (ExamView, error) {
-	if err := s.settle(ctx); err != nil {
+	if err := s.Settle(ctx); err != nil {
 		return ExamView{}, err
 	}
 	return s.examView(ctx, id)
@@ -117,7 +117,7 @@ func (s *Service) Exam(ctx context.Context, id int64) (ExamView, error) {
 // first, so an abandoned sitting never blocks a new one. Another open sitting
 // gives store.ErrSittingOpen.
 func (s *Service) StartSitting(ctx context.Context, paperID int64) (SittingStarted, error) {
-	if err := s.settle(ctx); err != nil {
+	if err := s.Settle(ctx); err != nil {
 		return SittingStarted{}, err
 	}
 	p, err := s.St.Paper(ctx, paperID)
@@ -152,7 +152,7 @@ func (s *Service) StartSitting(ctx context.Context, paperID int64) (SittingStart
 // Sitting is a sitting's view, after settling overdue sittings: without the
 // key until it's submitted, with the results after.
 func (s *Service) Sitting(ctx context.Context, id int64) (SittingView, error) {
-	if err := s.settle(ctx); err != nil {
+	if err := s.Settle(ctx); err != nil {
 		return SittingView{}, err
 	}
 	return s.sittingView(ctx, id)
@@ -219,7 +219,7 @@ func (s *Service) Submit(ctx context.Context, id int64, auto bool) (SittingView,
 // It settles overdue sittings first, as a read does; a sitting still open
 // gives ErrNotSubmitted.
 func (s *Service) RequestDebrief(ctx context.Context, sittingID int64) (jobID int64, err error) {
-	if err := s.settle(ctx); err != nil {
+	if err := s.Settle(ctx); err != nil {
 		return 0, err
 	}
 	sit, err := s.St.Sitting(ctx, sittingID)
@@ -248,9 +248,9 @@ func (s *Service) RequestDebrief(ctx context.Context, sittingID int64) (jobID in
 		store.JobRequest{Kind: store.JobDebrief, SittingID: sittingID})
 }
 
-// settle submits every sitting still open SaveGrace after its deadline, as a
+// Settle submits every sitting still open SaveGrace after its deadline, as a
 // timeout.
-func (s *Service) settle(ctx context.Context) error {
+func (s *Service) Settle(ctx context.Context) error {
 	ids, err := s.St.OverdueSittings(ctx, s.now().Add(-SaveGrace))
 	if err != nil {
 		return err
