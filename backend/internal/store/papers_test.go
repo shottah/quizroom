@@ -142,3 +142,67 @@ func TestStorePaperAllOrNothing(t *testing.T) {
 		t.Fatalf("number %d, %v", n, err)
 	}
 }
+
+// failedPaperJob queues a paper job for the exam and fails it.
+func failedPaperJob(t *testing.T, st *store.Store, examID int64) int64 {
+	t.Helper()
+	id, err := st.CreateChatJob(ctx, "You asked Claude to write a paper.", "request", store.JobRequest{Kind: store.JobPaper, ExamID: examID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j, _ := st.ClaimJob(ctx); j == nil || j.ID != id {
+		t.Fatalf("claimed %+v, want job %d", j, id)
+	}
+	if err := st.FailJob(ctx, id, "Claude couldn't finish."); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// One paper job per exam: retrying a failed one while another is queued or
+// running returns that one.
+func TestRetryPaperJobReturnsPending(t *testing.T) {
+	st := storetest.New(t)
+	ex := paperExam(t, st)
+	failed := failedPaperJob(t, st, ex.ID)
+	pending, err := st.CreateChatJob(ctx, "You asked Claude to write a paper.", "request", store.JobRequest{Kind: store.JobPaper, ExamID: ex.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := st.ChatHistory(ctx, 50)
+	if got, err := st.RetryJob(ctx, failed); err != nil || got != pending {
+		t.Fatalf("retry gave job %d, %v; want the pending paper job %d", got, err, pending)
+	}
+	if after, _ := st.ChatHistory(ctx, 50); len(after) != len(before) {
+		t.Fatalf("the retry added %d chat messages", len(after)-len(before))
+	}
+	if j, _ := st.ClaimJob(ctx); j == nil || j.ID != pending {
+		t.Fatalf("claimed %+v, want the pending job %d", j, pending)
+	}
+	if j, _ := st.ClaimJob(ctx); j != nil {
+		t.Fatalf("a second paper job was queued: %+v", j)
+	}
+	// Still one while it runs.
+	if got, err := st.RetryJob(ctx, failed); err != nil || got != pending {
+		t.Fatalf("retry while running gave job %d, %v; want %d", got, err, pending)
+	}
+
+	// Another exam's paper job doesn't stand in the way.
+	other := rubric(5)
+	other.Code, other.Choose = "EX-200", 1
+	if _, _, err := st.ApplyReply(ctx, 0, format.Clean{Exam: other}, now); err != nil {
+		t.Fatal(err)
+	}
+	exams, _ := st.TopicExams(ctx, ex.TopicID)
+	if len(exams) != 2 || exams[1].Code != "EX-200" {
+		t.Fatalf("exams %+v", exams)
+	}
+	failedOther := failedPaperJob(t, st, exams[1].ID)
+	again, err := st.RetryJob(ctx, failedOther)
+	if err != nil || again == pending || again == failedOther {
+		t.Fatalf("retry of EX-200's paper gave job %d, %v", again, err)
+	}
+	if j, _ := st.Job(ctx, again); j.Status != "queued" || j.Request.ExamID != exams[1].ID {
+		t.Fatalf("the retry is a new queued job for EX-200: %+v", j)
+	}
+}

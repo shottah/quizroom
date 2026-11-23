@@ -196,10 +196,12 @@ func (w *Worker) paperStart(ctx context.Context, examID int64) (PaperCall, forma
 }
 
 // paper writes a whole exam paper. The rubric is split into parts, each part
-// gets up to 1 + PaperRetries calls that ask for what is still missing, and
-// the paper is stored in one transaction only once every part is complete.
-// A part still short fails the job, and a busy runner requeues it to start
-// again from the first part; either way nothing is stored.
+// gets up to 1 + PaperRetries calls that ask for what is still missing (a
+// reply that doesn't match the format counts as one of them), and the paper
+// is stored in one transaction only once every part is complete. A part
+// still short fails the job, as does any other runner or Claude error, and a
+// busy runner requeues it to start again from the first part; either way
+// nothing is stored.
 func (w *Worker) paper(ctx context.Context, job *store.Job) error {
 	fail := func(err error) error { return w.St.FailJob(ctx, job.ID, userMessage(err)) }
 	c, known, err := w.paperStart(ctx, job.Request.ExamID)
@@ -230,14 +232,18 @@ func (w *Worker) paper(ctx context.Context, job *store.Job) error {
 			if errors.Is(err, ErrBusy) {
 				return w.requeue(ctx, job.ID)
 			}
-			if err != nil {
-				return fail(err)
-			}
-			reply, callCost, err := ParseStructured[format.PaperReply](stdout)
-			if err != nil {
-				return fail(err)
+			var reply format.PaperReply
+			var callCost float64
+			if err == nil {
+				reply, callCost, err = ParseStructured[format.PaperReply](stdout)
 			}
 			cost += callCost
+			if errors.Is(err, ErrFormat) {
+				continue // a malformed reply is one of the part's tries
+			}
+			if err != nil {
+				return fail(err)
+			}
 			ask := format.PartAsk{Topic: c.Topic.Slug, Single: c.Single, Choose: c.Choose, DifficultyMin: e.DifficultyMin, DifficultyMax: e.DifficultyMax}
 			accepted, _ := format.ValidatePart(reply, ask, known, written)
 			for _, q := range accepted {

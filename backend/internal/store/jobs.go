@@ -46,7 +46,9 @@ func createJob(ctx context.Context, tx pgx.Tx, display, kind string, req JobRequ
 
 // RetryJob queues a failed job's request again as a new job, with a
 // "Retrying: …" card in the chat. A second press while that retry is still
-// pending returns it instead of queueing another.
+// pending returns it instead of queueing another, and an exam has one paper
+// job at a time: retrying a paper job while that exam's paper is being
+// written returns the job writing it.
 func (s *Store) RetryJob(ctx context.Context, id int64) (newID int64, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var status string
@@ -56,6 +58,16 @@ func (s *Store) RetryJob(ctx context.Context, id int64) (newID int64, err error)
 		}
 		if status != "failed" {
 			return ErrNotRetryable
+		}
+		if req.Kind == JobPaper {
+			pending, err := pendingPaperJob(ctx, tx, req.ExamID)
+			if err != nil {
+				return err
+			}
+			if pending != nil {
+				newID = *pending
+				return nil
+			}
 		}
 		var display string
 		err := tx.QueryRow(ctx, `SELECT text FROM chat_messages WHERE job_id = $1 AND role = 'user' ORDER BY id LIMIT 1`, id).Scan(&display)
@@ -191,8 +203,12 @@ func (s *Store) PendingJobWithText(ctx context.Context, text string) (*int64, er
 
 // PendingPaperJob is a queued or running paper job for the exam, or nil.
 func (s *Store) PendingPaperJob(ctx context.Context, examID int64) (*int64, error) {
+	return pendingPaperJob(ctx, s.pool, examID)
+}
+
+func pendingPaperJob(ctx context.Context, q querier, examID int64) (*int64, error) {
 	var id int64
-	err := s.pool.QueryRow(ctx, `SELECT id FROM jobs WHERE status IN ('queued', 'running')
+	err := q.QueryRow(ctx, `SELECT id FROM jobs WHERE status IN ('queued', 'running')
 		AND request->>'kind' = $1 AND (request->>'exam_id')::bigint = $2 ORDER BY id LIMIT 1`, JobPaper, examID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

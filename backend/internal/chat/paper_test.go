@@ -230,6 +230,87 @@ func TestPaperJobFailsWholly(t *testing.T) {
 	nothingStored(t, st, ex, stems)
 }
 
+// Replies that don't match the format: one with no structured output, and
+// one whose structured output isn't a paper reply.
+const (
+	noStructured = `{"type":"result","is_error":false,"result":"plain text"}`
+	notAPaper    = `{"type":"result","is_error":false,"result":"","structured_output":{"questions":"not a list"},"total_cost_usd":0.02}`
+)
+
+func TestPaperJobAsksAgainAfterMalformedReply(t *testing.T) {
+	st := storetest.New(t)
+	ex := paperExam(t, st)
+	f := newFakeRunner(t, noStructured, paperJSON(t, partA("one")...), notAPaper, paperJSON(t, partB("one")...))
+	id := writePaper(t, st, ex)
+	if ok, err := worker(st, f).ProcessOne(ctx); !ok || err != nil {
+		t.Fatalf("ProcessOne = %v, %v", ok, err)
+	}
+	if len(f.requests) != 4 {
+		t.Fatalf("%d calls, want 2 for each part", len(f.requests))
+	}
+	if again := f.requests[1].Prompt; !strings.Contains(again, "Write exactly 2 single-answer questions and 1 Choose-N question for this section.") {
+		t.Fatalf("the part is asked for again in full:\n%s", again)
+	}
+	if job, _ := st.Job(ctx, id); job.Status != "done" || job.Result.Added != 5 {
+		t.Fatalf("job %+v", job)
+	}
+	papers, _ := st.ExamPapers(ctx, ex.ID)
+	if len(papers) != 1 {
+		t.Fatalf("papers %+v", papers)
+	}
+	if qs, _ := st.PaperQuestions(ctx, papers[0].ID); len(qs) != 5 {
+		t.Fatalf("%d questions", len(qs))
+	}
+}
+
+func TestPaperJobFailsAfterMalformedReplies(t *testing.T) {
+	st := storetest.New(t)
+	ex := paperExam(t, st)
+	stems := dockerStems(t, st)
+	f := newFakeRunner(t, paperJSON(t, partA("one")...), "not json", noStructured, notAPaper)
+	id := writePaper(t, st, ex)
+	if ok, err := worker(st, f).ProcessOne(ctx); !ok || err != nil {
+		t.Fatalf("ProcessOne = %v, %v", ok, err)
+	}
+	if len(f.requests) != 4 {
+		t.Fatalf("%d calls, want 1 for part 1 and 3 for part 2", len(f.requests))
+	}
+	want := "Claude couldn't finish EX-100 paper 1: Section B still needed 2 questions after 3 tries, so no paper was stored. Press Retry."
+	if job, _ := st.Job(ctx, id); job.Status != "failed" || job.Error != want {
+		t.Fatalf("job %+v", job)
+	}
+	nothingStored(t, st, ex, stems)
+}
+
+// Anything else the runner or Claude reports isn't fixed by asking again.
+func TestPaperJobFailsAtOnceOnClaudeErrors(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		reply any
+		want  string
+	}{
+		{"usage limit", `{"type":"result","is_error":true,"result":"Claude usage limit reached"}`, "Claude reported an error: Claude usage limit reached"},
+		{"exit", "exit:1", "Claude stopped before finishing (exit code 1), so nothing was added. Press Retry. If it keeps happening, run `make logs` in quizroom/."},
+		{"not signed in", 412, chat.MsgNotSignedIn},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			st := storetest.New(t)
+			ex := paperExam(t, st)
+			stems := dockerStems(t, st)
+			f := newFakeRunner(t, c.reply, paperJSON(t, partA("one")...))
+			id := writePaper(t, st, ex)
+			_, _ = worker(st, f).ProcessOne(ctx)
+			if len(f.requests) != 1 {
+				t.Fatalf("%d calls, want 1", len(f.requests))
+			}
+			if job, _ := st.Job(ctx, id); job.Status != "failed" || job.Error != c.want {
+				t.Fatalf("job %+v", job)
+			}
+			nothingStored(t, st, ex, stems)
+		})
+	}
+}
+
 func TestPaperRetryKeepsNumbering(t *testing.T) {
 	st := storetest.New(t)
 	ex := paperExam(t, st)
