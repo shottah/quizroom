@@ -163,7 +163,6 @@ export function ExamPage({ id }: { id: number }) {
           <button className="primary" disabled={writing} onClick={() => write.mutate()}>
             {e.writing ? `Claude is writing paper ${e.next_paper}…` : `Write paper ${e.next_paper}`}
           </button>
-          <span className="hint small">About 5 min · uses your Claude plan</span>
         </div>
         {write.error ? <p className="error">{message(write.error)}</p> : null}
       </section>
