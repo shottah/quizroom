@@ -1,6 +1,7 @@
 import { isDown } from "./api/client";
 import { ChatBubble } from "./components/ChatBubble";
 import { useStatus } from "./hooks";
+import { ExamPage } from "./pages/ExamPage";
 import { Home } from "./pages/Home";
 import { QuizPage } from "./pages/QuizPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -39,6 +40,7 @@ export function App() {
       {route.name === "home" ? <Home /> : null}
       {route.name === "quiz" ? <QuizPage key={route.id} id={route.id} /> : null}
       {route.name === "topic" ? <TopicPage key={route.slug} slug={route.slug} /> : null}
+      {route.name === "exam" ? <ExamPage key={route.id} id={route.id} /> : null}
       {route.name === "settings" ? <SettingsPage /> : null}
       <ChatBubble />
     </>

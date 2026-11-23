@@ -11,6 +11,13 @@ import { nextStep, type Step } from "../lib/next";
 import { eloDelta, eloText, levelRange, measured, signed } from "../lib/skill";
 import { recentReading } from "../lib/summary";
 
+function examLine(x: S["ExamRow"]): string {
+  const parts = [x.code, x.name, plural(x.papers, "paper", "papers")];
+  if (x.last_right !== null && x.last_counted !== null && x.last_percent !== null)
+    parts.push(`last ${x.last_right} / ${x.last_counted} (${x.last_percent}%)`);
+  return parts.join(" · ");
+}
+
 const START_ELO = 17;
 const WRITE_HINT = "About 2 min · uses your Claude plan";
 
@@ -78,6 +85,7 @@ export function TopicPage({ slug }: { slug: string }) {
   const askFor = (name: string) => prefill(`Write 10 questions on ${name} in ${d.name}, around my level.`);
   const step = nextStep({ auth: status.data?.auth ?? "", bank: b, mistakesDue: due, weak, topic: d.name, margin: d.margin });
   const checks = d.checks ?? [];
+  const exams = d.exams ?? [];
   const note = bankNote(b, d.name);
   const tried = subtopics.filter((s) => s.answered > 0);
   const untried = subtopics.filter((s) => s.answered === 0);
@@ -321,6 +329,19 @@ export function TopicPage({ slug }: { slug: string }) {
         ) : null}
         {check.error ? <p className="error">{message(check.error)}</p> : null}
       </section>
+
+      {exams.length > 0 ? (
+        <section className="card">
+          <h2>Exams</h2>
+          <ul className="exam-list">
+            {exams.map((x) => (
+              <li key={x.id}>
+                <a href={`#/exam/${x.id}`}>{examLine(x)}</a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <section className="card">
         <h2>Recent quizzes</h2>

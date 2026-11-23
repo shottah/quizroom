@@ -82,6 +82,7 @@ export function ChatBubble() {
     void qc.invalidateQueries({ queryKey: ["chat"] });
     void qc.invalidateQueries({ queryKey: ["topics"] });
     void qc.invalidateQueries({ queryKey: ["topic"] });
+    void qc.invalidateQueries({ queryKey: ["exam"] });
     void qc.invalidateQueries({ queryKey: ["status"] });
     if (!openRef.current) {
       const cards = qc.getQueryData<S["Card"][]>(["topics"]) ?? [];
@@ -234,7 +235,9 @@ export function ChatBubble() {
         ))}
         {pendingJob !== null ? (
           <div className="msg msg-assistant msg-pending">
-            Claude is writing… {timer} · usually 1–3 min. You can keep using Quizroom.
+            {job.data?.progress
+              ? `${job.data.progress} · ${timer}`
+              : `Claude is writing… ${timer} · usually 1–3 min. You can keep using Quizroom.`}
           </div>
         ) : null}
       </div>

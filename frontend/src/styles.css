@@ -1541,3 +1541,20 @@ body.feedback-open .toast {
   stroke: var(--accent);
   stroke-width: 2.5;
 }
+
+.paper-row {
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--line, #e3e3e3);
+}
+.paper-row:first-of-type {
+  border-top: 0;
+}
+.sitting-list,
+.exam-list {
+  margin: 0.4rem 0 0;
+  padding-left: 1.2rem;
+}
+.exam-list {
+  list-style: none;
+  padding-left: 0;
+}
