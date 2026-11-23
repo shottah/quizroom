@@ -56,6 +56,8 @@ function OpenQuestion({ q, onFlagged }: { q: Q; onFlagged: () => void }) {
     mutationFn: async () => unwrap(await api.POST("/api/questions/{id}/flag", { params: { path: { id: q.question_id } } })),
     onSuccess: onFlagged,
   });
+  // Flagging voids the question in every sitting and can't be undone, so it asks first.
+  const [confirming, setConfirming] = useState(false);
   const options = q.review ?? [];
   const voided = q.voided || flag.isSuccess;
   return (
@@ -80,8 +82,23 @@ function OpenQuestion({ q, onFlagged }: { q: Q; onFlagged: () => void }) {
         <p className="small muted">
           Voided. It no longer counts in any sitting of this paper, and any mistake it recorded was undone.
         </p>
+      ) : confirming ? (
+        <div className="confirm" role="alertdialog" aria-label="Flag as wrong">
+          <p>
+            Flag as wrong? It stops counting in every sitting of this paper, its look-alikes are removed, and any mistake it
+            recorded is undone.
+          </p>
+          <div className="actions">
+            <button className="primary" disabled={flag.isPending} onClick={() => flag.mutate()}>
+              Flag as wrong
+            </button>
+            <button className="secondary" onClick={() => setConfirming(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
       ) : (
-        <button className="link quiet" disabled={flag.isPending} onClick={() => flag.mutate()}>
+        <button className="link quiet" onClick={() => setConfirming(true)}>
           Flag as wrong
         </button>
       )}
