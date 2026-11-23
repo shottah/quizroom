@@ -97,25 +97,31 @@ func sittingAnswers(ctx context.Context, q querier, sittingID int64) ([]SittingA
 }
 
 // CreateSitting starts a sitting of a paper, with its answers unanswered, in
-// one transaction. It's a resit when the paper has a submitted sitting. It
-// returns ErrSittingOpen while another sitting is open, and ErrNotFound for a
-// paper that doesn't exist.
+// one transaction. It's a resit when the paper has another sitting that's
+// submitted, counted after the insert: the insert waits for a submit of the
+// open sitting to commit, so a start racing that submit counts it. It returns
+// ErrSittingOpen while another sitting is open, and ErrNotFound for a paper
+// that doesn't exist.
 func (s *Store) CreateSitting(ctx context.Context, paperID int64, at, deadline time.Time, answers []SittingAnswer) (Sitting, error) {
 	var sit Sitting
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var resit bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sittings s WHERE s.paper_id = p.id AND s.submitted_at IS NOT NULL)
-			FROM papers p WHERE p.id = $1`, paperID).Scan(&resit); err != nil {
+		var found bool
+		if err := tx.QueryRow(ctx, `SELECT true FROM papers WHERE id = $1`, paperID).Scan(&found); err != nil {
 			return notFound(err)
 		}
-		var err error
-		sit, err = scanSitting(tx.QueryRow(ctx, `INSERT INTO sittings (paper_id, started_at, deadline, resit) VALUES ($1, $2, $3, $4)
-			RETURNING `+sittingCols, paperID, at, deadline, resit))
+		var id int64
+		err := tx.QueryRow(ctx, `INSERT INTO sittings (paper_id, started_at, deadline) VALUES ($1, $2, $3) RETURNING id`,
+			paperID, at, deadline).Scan(&id)
 		var pe *pgconn.PgError
 		if errors.As(err, &pe) && pe.Code == "23505" && pe.ConstraintName == oneOpen {
 			return ErrSittingOpen
 		}
 		if err != nil {
+			return err
+		}
+		// A statement of its own, so its snapshot is taken after the insert.
+		if sit, err = scanSitting(tx.QueryRow(ctx, `UPDATE sittings SET resit = EXISTS (SELECT 1 FROM sittings s
+			WHERE s.paper_id = $2 AND s.id <> $1 AND s.submitted_at IS NOT NULL) WHERE id = $1 RETURNING `+sittingCols, id, paperID)); err != nil {
 			return err
 		}
 		for _, a := range answers {

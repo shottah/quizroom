@@ -135,6 +135,54 @@ func TestCreateSittingOneOpenAndResit(t *testing.T) {
 	}
 }
 
+// A start racing a submit of the paper's open sitting waits for the submit to
+// commit, then counts it: the new sitting is a resit.
+func TestCreateSittingAfterARacingSubmitIsAResit(t *testing.T) {
+	st, url := storetest.Open(t)
+	ex := paperExam(t, st)
+	papers, qs := sittingPapers(t, st, ex, 1)
+	first, err := st.CreateSitting(ctx, papers[0].ID, now, now.Add(130*time.Minute), unanswered(qs[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	// A submit of the first sitting, between its last write and its commit.
+	submit, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = submit.Rollback(ctx) }()
+	if _, err := submit.Exec(ctx, `UPDATE sittings SET submitted_at = $2 WHERE id = $1`, first.ID, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	type result struct {
+		sit store.Sitting
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		later := now.Add(2 * time.Hour)
+		sit, err := st.CreateSitting(ctx, papers[0].ID, later, later.Add(130*time.Minute), unanswered(qs[0]))
+		done <- result{sit, err}
+	}()
+	waitBlocked(t, url, conn.PgConn().PID())
+	if err := submit.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r := <-done
+	if r.err != nil || r.sit.ID == first.ID || !r.sit.Resit {
+		t.Fatalf("the sitting started as the first was submitted: %+v, %v; want a resit", r.sit, r.err)
+	}
+	if got, err := st.Sitting(ctx, r.sit.ID); err != nil || !reflect.DeepEqual(got, r.sit) {
+		t.Fatalf("stored %+v, %v; want %+v", got, err, r.sit)
+	}
+}
+
 func TestSaveSittingAnswer(t *testing.T) {
 	st := storetest.New(t)
 	ex := paperExam(t, st)
