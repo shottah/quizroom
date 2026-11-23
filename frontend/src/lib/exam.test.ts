@@ -5,6 +5,7 @@ import {
   guideLine,
   msLeft,
   reviewCounts,
+  rubricLine,
   scoreLine,
   sectionScore,
   usedText,
@@ -46,6 +47,15 @@ describe("scoreLine", () => {
   });
   it("copes with nothing counted", () => {
     expect(scoreLine(1, 0, 0, 0, false)).toBe("Paper 1 · 0 / 0 (0%) · 0:00 used");
+  });
+});
+
+describe("rubricLine", () => {
+  it("states the time limit, the length and the multiple-response questions", () => {
+    expect(rubricLine(130, 65, 13)).toBe("130 minutes · 65 questions (13 multiple response)");
+  });
+  it("leaves the multiple-response count out when there are none", () => {
+    expect(rubricLine(90, 50, 0)).toBe("90 minutes · 50 questions");
   });
 });
 

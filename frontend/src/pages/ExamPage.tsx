@@ -5,7 +5,7 @@ import { useChat, useSetChatPage } from "../chatContext";
 import { RichText } from "../components/RichText";
 import { useStatus } from "../hooks";
 import { dateText } from "../lib/due";
-import { clock, guideLine, voidedText } from "../lib/exam";
+import { clock, guideLine, rubricLine, voidedText } from "../lib/exam";
 import { go } from "../router";
 
 function SittingRow({ s, open, now }: { s: S["SittingBrief"]; open: S["OpenSitting"]; now: number }) {
@@ -91,9 +91,7 @@ export function ExamPage({ id }: { id: number }) {
 
       <section className="card">
         <h2>Rubric</h2>
-        <p>
-          {e.minutes} minutes · {e.length} questions ({e.choose} multiple response)
-        </p>
+        <p>{rubricLine(e.minutes, e.length, e.choose)}</p>
         <p className="muted">{guideLine(e.pass_mark, e.pass_scale)}</p>
         <table className="table">
           <thead>

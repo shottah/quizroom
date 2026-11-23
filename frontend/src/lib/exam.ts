@@ -28,6 +28,12 @@ export function scoreLine(paper: number, right: number, counted: number, usedSec
   return resit ? `${line} · resit` : line;
 }
 
+/** The rubric's time limit and length, with the multiple-response questions when there are any. */
+export function rubricLine(minutes: number, length: number, choose: number): string {
+  const line = `${minutes} minutes · ${length} questions`;
+  return choose > 0 ? `${line} (${choose} multiple response)` : line;
+}
+
 export function guideLine(passMark: number, passScale: number): string {
   if (passScale === 100) return `pass mark ${passMark}%`;
   return `pass mark ${passMark} scaled (≈${Math.round((passMark / passScale) * 100)}% raw)`;
