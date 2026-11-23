@@ -5,6 +5,7 @@ import { useChatAside, useSetChatPage } from "../chatContext";
 import { SittingResults } from "../components/SittingResults";
 import { InlineText, RichText } from "../components/RichText";
 import { letter } from "../hooks";
+import { saveQueue } from "../lib/saveQueue";
 import { clock, msLeft, reviewCounts } from "../lib/exam";
 import { chooseLabel, cleanStem } from "../lib/verdict";
 
@@ -73,74 +74,57 @@ function SittingScreen({ sitting, fetchedAt }: { sitting: S["SittingView"]; fetc
     },
   });
   const timedOut = useRef(false);
+  const graceTimer = useRef<number | undefined>(undefined);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      window.clearTimeout(graceTimer.current);
+    };
+  }, []);
   useEffect(() => {
     if (Number.isFinite(left) && left <= 0 && !timedOut.current) {
       timedOut.current = true;
-      void Promise.race([drain(), new Promise((r) => window.setTimeout(r, 3000))]).then(() => submit.mutate(true));
+      // Wait for unsent saves, but no longer than the server's grace.
+      void Promise.race([queue.drain(), new Promise((r) => (graceTimer.current = window.setTimeout(r, 3000)))]).then(() => {
+        if (alive.current) submit.mutate(true);
+      });
     }
   }, [left, submit]);
 
-  // Saves go one at a time, so they reach the server in order; changes made
-  // meanwhile wait per position, and only the latest of each is sent. A save
-  // that fails is kept in `failed` so it can be retried and blocks Submit.
-  const pending = useRef(new Map<number, Mine>());
-  const failed = useRef(new Map<number, Mine>());
-  const running = useRef<Promise<void> | null>(null);
+  // Saves go one at a time, in order (see lib/saveQueue). A failed one is kept
+  // so it can be retried, and it blocks Submit.
   const [saveError, setSaveError] = useState<unknown>(null);
-  const pump = (): Promise<void> => {
-    if (running.current) return running.current;
-    const loop = async () => {
-      try {
-        for (;;) {
-          const next = pending.current.entries().next();
-          if (next.done) break;
-          const [position, v] = next.value;
-          pending.current.delete(position);
-          try {
-            unwrap(
-              await api.PUT("/api/sittings/{id}/answers/{position}", {
-                params: { path: { id: sitting.id, position } },
-                body: { chosen: v.chosen, marked: v.marked },
-              }),
-            );
-            failed.current.delete(position);
-            if (failed.current.size === 0) setSaveError(null);
-          } catch (e) {
-            if (e instanceof ApiError && e.status === 409) {
-              pending.current.clear();
-              failed.current.clear();
-              settle();
-            } else {
-              failed.current.set(position, v);
-              setSaveError(e);
-            }
-          }
-        }
-      } finally {
-        running.current = null;
-      }
-    };
-    running.current = loop();
-    return running.current;
-  };
-  /** Resolves once every change made so far has been sent. */
-  const drain = () => pump();
+  const [queue] = useState(() =>
+    saveQueue<Mine>(
+      async (position, v) => {
+        unwrap(
+          await api.PUT("/api/sittings/{id}/answers/{position}", {
+            params: { path: { id: sitting.id, position } },
+            body: { chosen: v.chosen, marked: v.marked },
+          }),
+        );
+      },
+      (e) => {
+        if (e instanceof ApiError && e.status === 409) {
+          queue.clear();
+          settle();
+        } else setSaveError(e);
+      },
+    ),
+  );
+  const flushed = (p: Promise<void>) => void p.then(() => queue.failed.size === 0 && setSaveError(null));
   const change = (position: number, next: Mine) => {
     setMine((m) => ({ ...m, [position]: next }));
-    failed.current.delete(position);
-    pending.current.set(position, next);
-    void pump();
+    flushed(queue.enqueue(position, next));
   };
-  const retrySaves = () => {
-    for (const [position, v] of failed.current) if (!pending.current.has(position)) pending.current.set(position, v);
-    failed.current.clear();
-    void pump();
-  };
+  const retrySaves = () => flushed(queue.retry());
   const [sending, setSending] = useState(false);
   const submitNow = async () => {
     setSending(true);
-    await drain();
-    if (failed.current.size > 0) {
+    await queue.drain();
+    if (queue.failed.size > 0) {
       setSending(false);
       return;
     }
