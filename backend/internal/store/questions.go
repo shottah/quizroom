@@ -16,12 +16,13 @@ import (
 	"quizroom/internal/rating"
 )
 
-const questionCols = `id, topic_id, subtopic_id, kind, stem, code, code_lang, difficulty, b, n_answers, status, options, mistake_ids, created_at`
+const questionCols = `id, topic_id, subtopic_id, kind, stem, code, code_lang, difficulty, b, n_answers, status, options, mistake_ids, created_at, paper_id, section_id, paper_position, mirrors_id`
 
 func scanQuestion(row interface{ Scan(...any) error }, extra ...any) (Question, error) {
 	var q Question
 	dest := append([]any{&q.ID, &q.TopicID, &q.SubtopicID, &q.Kind, &q.Stem, &q.Code, &q.CodeLang, &q.Difficulty,
-		&q.B, &q.N, &q.Status, &q.Options, &q.MistakeIDs, &q.CreatedAt}, extra...)
+		&q.B, &q.N, &q.Status, &q.Options, &q.MistakeIDs, &q.CreatedAt,
+		&q.PaperID, &q.SectionID, &q.PaperPosition, &q.MirrorsID}, extra...)
 	err := row.Scan(dest...)
 	if q.MistakeIDs == nil {
 		q.MistakeIDs = []int64{}
@@ -80,7 +81,7 @@ func (s *Store) Question(ctx context.Context, id int64) (Question, error) {
 
 // RecentStems are a topic's newest question stems, newest first.
 func (s *Store) RecentStems(ctx context.Context, topicID int64, limit int) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `SELECT stem FROM questions WHERE topic_id = $1 ORDER BY id DESC LIMIT $2`, topicID, limit)
+	rows, err := s.pool.Query(ctx, `SELECT stem FROM questions WHERE topic_id = $1 AND status <> 'held' ORDER BY id DESC LIMIT $2`, topicID, limit)
 	if err != nil {
 		return nil, err
 	}

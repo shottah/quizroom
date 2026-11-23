@@ -89,6 +89,11 @@ type Question struct {
 	Options    []Option  `json:"options"`
 	MistakeIDs []int64   `json:"mistake_ids"`
 	CreatedAt  time.Time `json:"created_at"`
+
+	PaperID       *int64 `json:"paper_id"`
+	SectionID     *int64 `json:"section_id"`
+	PaperPosition *int   `json:"paper_position"`
+	MirrorsID     *int64 `json:"mirrors_id"`
 }
 
 type EligibleQuestion struct {
