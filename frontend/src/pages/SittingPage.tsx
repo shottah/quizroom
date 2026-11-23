@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiError, api, isDown, message, unwrap, visibleError, type S } from "../api/client";
+import { ApiError, api, message, unwrap, type S } from "../api/client";
 import { useChatAside, useSetChatPage } from "../chatContext";
 import { SittingResults } from "../components/SittingResults";
 import { InlineText, RichText } from "../components/RichText";
-import { letter, useStatus } from "../hooks";
+import { letter } from "../hooks";
 import { clock, msLeft, reviewCounts } from "../lib/exam";
 import { chooseLabel, cleanStem } from "../lib/verdict";
 
@@ -76,47 +76,75 @@ function SittingScreen({ sitting, fetchedAt }: { sitting: S["SittingView"]; fetc
   useEffect(() => {
     if (Number.isFinite(left) && left <= 0 && !timedOut.current) {
       timedOut.current = true;
-      submit.mutate(true);
+      void Promise.race([drain(), new Promise((r) => window.setTimeout(r, 3000))]).then(() => submit.mutate(true));
     }
   }, [left, submit]);
 
   // Saves go one at a time, so they reach the server in order; changes made
-  // meanwhile wait per position, and only the latest of each is sent.
+  // meanwhile wait per position, and only the latest of each is sent. A save
+  // that fails is kept in `failed` so it can be retried and blocks Submit.
   const pending = useRef(new Map<number, Mine>());
-  const sending = useRef(false);
+  const failed = useRef(new Map<number, Mine>());
+  const running = useRef<Promise<void> | null>(null);
   const [saveError, setSaveError] = useState<unknown>(null);
-  const pump = async () => {
-    if (sending.current) return;
-    sending.current = true;
-    try {
-      for (;;) {
-        const next = pending.current.entries().next();
-        if (next.done) break;
-        const [position, v] = next.value;
-        pending.current.delete(position);
-        try {
-          unwrap(
-            await api.PUT("/api/sittings/{id}/answers/{position}", {
-              params: { path: { id: sitting.id, position } },
-              body: { chosen: v.chosen, marked: v.marked },
-            }),
-          );
-          setSaveError(null);
-        } catch (e) {
-          if (e instanceof ApiError && e.status === 409) {
-            pending.current.clear();
-            settle();
-          } else setSaveError(e);
+  const pump = (): Promise<void> => {
+    if (running.current) return running.current;
+    const loop = async () => {
+      try {
+        for (;;) {
+          const next = pending.current.entries().next();
+          if (next.done) break;
+          const [position, v] = next.value;
+          pending.current.delete(position);
+          try {
+            unwrap(
+              await api.PUT("/api/sittings/{id}/answers/{position}", {
+                params: { path: { id: sitting.id, position } },
+                body: { chosen: v.chosen, marked: v.marked },
+              }),
+            );
+            failed.current.delete(position);
+            if (failed.current.size === 0) setSaveError(null);
+          } catch (e) {
+            if (e instanceof ApiError && e.status === 409) {
+              pending.current.clear();
+              failed.current.clear();
+              settle();
+            } else {
+              failed.current.set(position, v);
+              setSaveError(e);
+            }
+          }
         }
+      } finally {
+        running.current = null;
       }
-    } finally {
-      sending.current = false;
-    }
+    };
+    running.current = loop();
+    return running.current;
   };
+  /** Resolves once every change made so far has been sent. */
+  const drain = () => pump();
   const change = (position: number, next: Mine) => {
     setMine((m) => ({ ...m, [position]: next }));
+    failed.current.delete(position);
     pending.current.set(position, next);
     void pump();
+  };
+  const retrySaves = () => {
+    for (const [position, v] of failed.current) if (!pending.current.has(position)) pending.current.set(position, v);
+    failed.current.clear();
+    void pump();
+  };
+  const [sending, setSending] = useState(false);
+  const submitNow = async () => {
+    setSending(true);
+    await drain();
+    if (failed.current.size > 0) {
+      setSending(false);
+      return;
+    }
+    submit.mutate(false, { onSettled: () => setSending(false) });
   };
 
   const list = qs.map((q) => mine[q.position]);
@@ -156,7 +184,7 @@ function SittingScreen({ sitting, fetchedAt }: { sitting: S["SittingView"]; fetc
               <div className="confirm" role="alertdialog" aria-label="Submit paper">
                 <p>Submit now? {counts}. You can't change answers after this.</p>
                 <div className="actions">
-                  <button className="primary" disabled={submit.isPending} onClick={() => submit.mutate(false)}>
+                  <button className="primary" disabled={sending || submit.isPending} onClick={() => void submitNow()}>
                     Submit
                   </button>
                   <button className="secondary" onClick={() => setConfirming(false)}>
@@ -174,6 +202,14 @@ function SittingScreen({ sitting, fetchedAt }: { sitting: S["SittingView"]; fetc
                 </button>
               </div>
             )}
+            {saveError ? (
+              <p className="error">
+                Some answers haven't been saved yet: {message(saveError)}{" "}
+                <button className="link" onClick={retrySaves}>
+                  Retry saving
+                </button>
+              </p>
+            ) : null}
             {submit.error ? <p className="error">{message(submit.error)}</p> : null}
           </>
         ) : q && m ? (
@@ -217,7 +253,14 @@ function SittingScreen({ sitting, fetchedAt }: { sitting: S["SittingView"]; fetc
                 </li>
               ))}
             </ul>
-            {saveError ? <p className="error">{message(saveError)}</p> : null}
+            {saveError ? (
+              <p className="error">
+                {message(saveError)}{" "}
+                <button className="link" onClick={retrySaves}>
+                  Retry saving
+                </button>
+              </p>
+            ) : null}
             <div className="actions sitting-nav">
               <button className="secondary" disabled={at === 0} onClick={() => setAt(at - 1)}>
                 ← Previous
@@ -237,7 +280,6 @@ function SittingScreen({ sitting, fetchedAt }: { sitting: S["SittingView"]; fetc
 }
 
 export function SittingPage({ id }: { id: number }) {
-  const status = useStatus();
   const sitting = useQuery({
     queryKey: ["sitting", id],
     queryFn: async () => unwrap(await api.GET("/api/sittings/{id}", { params: { path: { id } } })),
@@ -246,27 +288,20 @@ export function SittingPage({ id }: { id: number }) {
   useSetChatPage({ page: "sitting", topic: sitting.data?.topic ?? "", question_id: 0, chosen: [] });
   useChatAside("", "Ask Claude anything. It can't see this paper's questions.");
 
-  if (sitting.error) {
-    return (
-      <main className="page narrow">
-        <p className="error">{message(sitting.error)}</p>
-      </main>
-    );
-  }
   if (!sitting.data) {
     return (
       <main className="page narrow">
-        <p className="muted">Loading…</p>
+        {sitting.error ? <p className="error">{message(sitting.error)}</p> : <p className="muted">Loading…</p>}
       </main>
     );
   }
   if (sitting.data.submitted) return <SittingResults sitting={sitting.data} />;
-  const shown = visibleError(sitting.error, isDown(status.error));
+  // A failed refetch keeps the live screen (and its unsent saves) on show.
   return (
     <>
-      {shown ? (
+      {sitting.error ? (
         <p className="error">
-          {shown}{" "}
+          {message(sitting.error)}{" "}
           <button className="link" onClick={() => window.location.reload()}>
             Reload
           </button>
