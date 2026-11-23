@@ -403,6 +403,41 @@ func TestBuildPromptUsesDisplayedLetters(t *testing.T) {
 	}
 }
 
+// A paper's question is held until a sitting of it is submitted, and the chat
+// must not see it before then, whatever the page context names.
+func TestBuildSnapshotLeavesOutHeldQuestion(t *testing.T) {
+	st := storetest.New(t)
+	ex := paperExam(t, st)
+	held := examQ("Which base image keeps the paper's build small?", format.Single)
+	if _, err := st.StorePaper(ctx, ex.ID, 0, []store.PaperQuestion{{SectionID: ex.Sections[0].ID, Position: 1, Question: held}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	papers, _ := st.ExamPapers(ctx, ex.ID)
+	qs, _ := st.PaperQuestions(ctx, papers[0].ID)
+	if len(qs) != 1 || qs[0].Status != "held" {
+		t.Fatalf("paper questions %+v", qs)
+	}
+	snap, err := chat.BuildSnapshot(ctx, st, store.PageContext{Page: "feedback", Topic: "docker", QuestionID: qs[0].ID, Chosen: []int{1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.OnScreen != nil {
+		t.Fatalf("a held question is on screen: %+v", snap.OnScreen)
+	}
+	if p := chat.BuildPrompt(snap, nil, "why is B wrong?"); strings.Contains(p, "# On screen") || strings.Contains(p, held.Stem) {
+		t.Fatalf("the prompt shows a held question:\n%s", p)
+	}
+
+	added, _, err := st.ApplyReply(ctx, 0, format.Clean{Questions: []format.Question{q("What does depends_on do?")}}, time.Now())
+	if err != nil || len(added) != 1 {
+		t.Fatalf("%v %+v", err, added)
+	}
+	snap, err = chat.BuildSnapshot(ctx, st, store.PageContext{Page: "feedback", Topic: "docker", QuestionID: added[0].ID, Chosen: []int{1}})
+	if err != nil || snap.OnScreen == nil || snap.OnScreen.Question.ID != added[0].ID {
+		t.Fatalf("an active question isn't on screen: %+v, %v", snap.OnScreen, err)
+	}
+}
+
 // Final review #3: Claude is told which page and topic the learner is on.
 func TestBuildPromptIncludesPage(t *testing.T) {
 	st := storetest.New(t)

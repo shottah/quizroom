@@ -26,8 +26,12 @@ const (
 // msgDebriefEmpty fails a debrief job whose first call never wrote the debrief.
 const msgDebriefEmpty = "Claude's debrief came back empty, so nothing was stored. Press Retry."
 
-// statusFlagged is a question flagged as wrong: in a paper, a voided one.
-const statusFlagged = "flagged"
+// Question statuses: a question flagged as wrong (in a paper, a voided one),
+// and a paper's question not sat yet.
+const (
+	statusFlagged = "flagged"
+	statusHeld    = "held"
+)
 
 const debriefSystem = `You debrief one learner's sitting of a practice exam paper, and write look-alike questions for what they missed. You work inside Quizroom, a quiz app. A long debrief is written over several calls: the prompt's "This call" says what each one writes. You have no tools. You only reply in the required JSON format.
 

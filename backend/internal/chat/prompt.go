@@ -148,7 +148,8 @@ func cut(s string, n int) string {
 }
 
 // BuildSnapshot gathers the context for a call: every topic with its skill
-// and recent stems, every mistake, and the question on screen, if any.
+// and recent stems, every mistake, and the question on screen, if any and not
+// held.
 func BuildSnapshot(ctx context.Context, st *store.Store, page store.PageContext) (Snapshot, error) {
 	snap := Snapshot{Page: page}
 	tops, err := st.Topics(ctx)
@@ -206,8 +207,10 @@ func BuildSnapshot(ctx context.Context, st *store.Store, page store.PageContext)
 		})
 	}
 	if page.QuestionID != 0 {
+		// A held question is in a paper not sat yet, so the chat never sees it,
+		// whatever the page says.
 		q, err := st.Question(ctx, page.QuestionID)
-		if err == nil {
+		if err == nil && q.Status != statusHeld {
 			snap.OnScreen = &OnScreen{Question: q, Topic: topicName[q.TopicID], Subtopic: subName[q.SubtopicID],
 				Chosen: page.Chosen, Order: page.Order}
 		}
