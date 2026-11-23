@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -99,9 +100,21 @@ func (s *Store) RecentStems(ctx context.Context, topicID int64, limit int) ([]st
 	return out, rows.Err()
 }
 
-// FlagQuestion takes a question out of use and undoes the mistake hits and
-// clears its answers caused, replaying each affected mistake's other events.
-// Rating changes are kept.
+// Seen reports whether the question has been in front of the learner: shown
+// in a quiz, or in a submitted sitting.
+func (s *Store) Seen(ctx context.Context, questionID int64) (bool, error) {
+	var seen bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM question_seen WHERE question_id = $1)`, questionID).Scan(&seen)
+	return seen, err
+}
+
+// FlagQuestion takes a question out of use for good, along with the
+// look-alikes that mirror it. It undoes the mistake hits and clears that
+// answers to any of them caused, in quizzes and in sittings, and replays each
+// affected mistake's other events, in ID order. Rating changes are kept. A
+// flagged paper question is voided: sittings are scored without it, and new
+// ones leave it out. Like an answer or a submit, it locks the questions before
+// any mistake.
 func (s *Store) FlagQuestion(ctx context.Context, id int64) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE questions SET status = 'flagged' WHERE id = $1`, id)
@@ -111,25 +124,28 @@ func (s *Store) FlagQuestion(ctx context.Context, id int64) error {
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
 		}
-		rows, err := tx.Query(ctx, `DELETE FROM mistake_events e USING answers a
-			WHERE e.answer_id = a.id AND a.question_id = $1 RETURNING e.mistake_id`, id)
+		rows, err := tx.Query(ctx, `UPDATE questions SET status = 'flagged' WHERE mirrors_id = $1 AND status <> 'flagged' RETURNING id`, id)
 		if err != nil {
 			return err
 		}
-		affected := map[int64]bool{}
-		for rows.Next() {
-			var m int64
-			if err := rows.Scan(&m); err != nil {
-				rows.Close()
-				return err
-			}
-			affected[m] = true
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
+		flagged, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
 			return err
 		}
-		for m := range affected {
+		flagged = append(flagged, id)
+		rows, err = tx.Query(ctx, `DELETE FROM mistake_events
+			WHERE answer_id IN (SELECT a.id FROM answers a WHERE a.question_id = ANY($1))
+			   OR sitting_answer_id IN (SELECT a.id FROM sitting_answers a WHERE a.question_id = ANY($1))
+			RETURNING mistake_id`, flagged)
+		if err != nil {
+			return err
+		}
+		affected, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return err
+		}
+		slices.Sort(affected)
+		for _, m := range slices.Compact(affected) {
 			if err := replayMistake(ctx, tx, m); err != nil {
 				return err
 			}

@@ -10,14 +10,17 @@ import (
 	"quizroom/internal/mistakes"
 )
 
-const quizCols = `id, topic_id, length, target, started_at, finished_at, skill_before, mistake_slots, kind, theta_before`
+const quizCols = `id, topic_id, length, target, started_at, finished_at, skill_before, mistake_slots, kind, theta_before, sitting_id, drill_ids`
 
 func scanQuiz(row interface{ Scan(...any) error }) (Quiz, error) {
 	var q Quiz
 	err := row.Scan(&q.ID, &q.TopicID, &q.Length, &q.Target, &q.StartedAt, &q.FinishedAt, &q.SkillBefore, &q.MistakeSlots,
-		&q.Kind, &q.ThetaBefore)
+		&q.Kind, &q.ThetaBefore, &q.SittingID, &q.DrillIDs)
 	if q.MistakeSlots == nil {
 		q.MistakeSlots = []int{}
+	}
+	if q.DrillIDs == nil {
+		q.DrillIDs = []int64{}
 	}
 	return q, err
 }
@@ -39,15 +42,38 @@ func (s *Store) CreateQuiz(ctx context.Context, q Quiz) (int64, error) {
 	if slots == nil {
 		slots = []int{}
 	}
+	drill := q.DrillIDs
+	if drill == nil {
+		drill = []int64{}
+	}
 	kind := q.Kind
 	if kind == "" {
 		kind = "practice"
 	}
 	var id int64
-	err := s.pool.QueryRow(ctx, `INSERT INTO quizzes (topic_id, length, target, started_at, skill_before, mistake_slots, kind, theta_before)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`, q.TopicID, q.Length, q.Target, q.StartedAt, q.SkillBefore, slots,
-		kind, q.ThetaBefore).Scan(&id)
+	err := s.pool.QueryRow(ctx, `INSERT INTO quizzes (topic_id, length, target, started_at, skill_before, mistake_slots, kind, theta_before,
+			sitting_id, drill_ids)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`, q.TopicID, q.Length, q.Target, q.StartedAt, q.SkillBefore, slots,
+		kind, q.ThetaBefore, q.SittingID, drill).Scan(&id)
 	return id, err
+}
+
+// AnsweredQuestions are which of the questions have been answered in a quiz
+// of any kind: true for each one answered, and absent for the rest.
+func (s *Store) AnsweredQuestions(ctx context.Context, ids []int64) (map[int64]bool, error) {
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT question_id FROM answers WHERE question_id = ANY($1) AND answered_at IS NOT NULL`, ids)
+	if err != nil {
+		return nil, err
+	}
+	answered, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]bool, len(answered))
+	for _, id := range answered {
+		out[id] = true
+	}
+	return out, nil
 }
 
 // Quiz returns one quiz, or ErrNotFound.

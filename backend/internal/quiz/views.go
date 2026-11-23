@@ -76,7 +76,7 @@ type QuizBrief struct {
 	EloBefore int       `json:"elo_before"`
 	EloAfter  int       `json:"elo_after"`
 	Finished  bool      `json:"finished"`
-	Kind      string    `json:"kind" enum:"practice,check"`
+	Kind      string    `json:"kind" enum:"practice,check,drill"`
 }
 
 // QuizRow is a quiz in the topic page's list of recent quizzes.
@@ -126,7 +126,7 @@ type Point struct {
 	At     time.Time `json:"at"`
 	Elo    int       `json:"elo"`
 	QuizID int64     `json:"quiz_id"`
-	Kind   string    `json:"kind" enum:"practice,check"`
+	Kind   string    `json:"kind" enum:"practice,check,drill"`
 }
 
 type SubtopicView struct {

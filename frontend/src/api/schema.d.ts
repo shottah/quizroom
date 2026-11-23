@@ -598,7 +598,7 @@ export interface components {
             /** Format: int64 */
             elo: number;
             /** @enum {string} */
-            kind: "practice" | "check";
+            kind: "practice" | "check" | "drill";
             /** Format: int64 */
             quiz_id: number;
         };
@@ -613,7 +613,7 @@ export interface components {
             /** Format: int64 */
             id: number;
             /** @enum {string} */
-            kind: "practice" | "check";
+            kind: "practice" | "check" | "drill";
             /** Format: int64 */
             length: number;
             /** Format: int64 */
@@ -642,7 +642,7 @@ export interface components {
             /** Format: int64 */
             id: number;
             /** @enum {string} */
-            kind: "practice" | "check";
+            kind: "practice" | "check" | "drill";
             /** Format: int64 */
             length: number;
             /**
@@ -730,7 +730,7 @@ export interface components {
         Shown: {
             done: boolean;
             /** @enum {string} */
-            kind: "practice" | "check";
+            kind: "practice" | "check" | "drill";
             /** Format: int64 */
             length: number;
             /** Format: int64 */
@@ -781,10 +781,10 @@ export interface components {
         };
         Started: {
             /** @enum {string} */
-            kind: "practice" | "check";
+            kind: "practice" | "check" | "drill";
             /**
              * Format: int64
-             * @description the most questions it will ask; a check may stop earlier
+             * @description the most questions it will ask; a check may stop earlier, and a drill skips a look-alike voided since it started
              */
             length: number;
             /** Format: int64 */
@@ -832,7 +832,7 @@ export interface components {
             /** Format: double */
             expected: number;
             /** @enum {string} */
-            kind: "practice" | "check";
+            kind: "practice" | "check" | "drill";
             /** Format: int64 */
             length: number;
             level: string;

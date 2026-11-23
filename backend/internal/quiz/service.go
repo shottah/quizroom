@@ -31,11 +31,17 @@ type Service struct {
 }
 
 // Quiz kinds: practice aims at the target success rate and retests
-// mistakes; a check measures the learner as fast as possible.
+// mistakes; a check measures the learner as fast as possible; a drill asks a
+// sitting's look-alikes, in the paper order of the misses they mirror.
 const (
 	Practice = "practice"
 	Check    = "check"
+	Drill    = "drill"
 )
+
+// ErrNothingToDrill is a drill of a sitting that has no look-alike left that
+// was never answered.
+var ErrNothingToDrill = errors.New("nothing left to drill: you've answered every look-alike from this sitting")
 
 // NotEnoughError means too few questions can be shown to start a quiz.
 type NotEnoughError struct {
@@ -57,8 +63,8 @@ var ErrBadChoice = errors.New("choose one option; for pick-all questions one or 
 
 type Started struct {
 	QuizID int64  `json:"quiz_id"`
-	Length int    `json:"length" doc:"the most questions it will ask; a check may stop earlier"`
-	Kind   string `json:"kind" enum:"practice,check"`
+	Length int    `json:"length" doc:"the most questions it will ask; a check may stop earlier, and a drill skips a look-alike voided since it started"`
+	Kind   string `json:"kind" enum:"practice,check,drill"`
 }
 
 type ShownOption struct {
@@ -84,7 +90,7 @@ type Shown struct {
 	Position int            `json:"position"`
 	Length   int            `json:"length"`
 	Done     bool           `json:"done"`
-	Kind     string         `json:"kind" enum:"practice,check"`
+	Kind     string         `json:"kind" enum:"practice,check,drill"`
 	Thin     bool           `json:"thin" doc:"even the closest question was more than 0.15 off the target"`
 	Question *ShownQuestion `json:"question,omitempty"`
 }
@@ -168,7 +174,7 @@ type Summary struct {
 	EloBefore       int           `json:"elo_before"`
 	EloAfter        int           `json:"elo_after"`
 	MarginAfter     int           `json:"margin_after" doc:"± Elo points after the quiz's last answer"`
-	Kind            string        `json:"kind" enum:"practice,check"`
+	Kind            string        `json:"kind" enum:"practice,check,drill"`
 	Level           string        `json:"level"`
 	MistakesHit     int           `json:"mistakes_hit"`
 	MistakesCleared int           `json:"mistakes_cleared"`
@@ -281,6 +287,66 @@ func (s *Service) StartCheck(ctx context.Context, topicSlug string) (Started, er
 	return Started{QuizID: id, Length: length, Kind: Check}, nil
 }
 
+// StartDrill begins the drill of a sitting's misses, in its exam's topic: a
+// quiz that asks each of the sitting's look-alikes never answered, in the
+// paper order of the misses they mirror, all of them however many there are.
+// It has no mistake slots, and its answers are fed back and move the rating
+// as in practice. With none left it returns ErrNothingToDrill.
+func (s *Service) StartDrill(ctx context.Context, sittingID int64) (Started, error) {
+	sit, err := s.St.Sitting(ctx, sittingID)
+	if err != nil {
+		return Started{}, err
+	}
+	p, err := s.St.Paper(ctx, sit.PaperID)
+	if err != nil {
+		return Started{}, err
+	}
+	e, err := s.St.Exam(ctx, p.ExamID)
+	if err != nil {
+		return Started{}, err
+	}
+	lookAlikes, err := s.St.SittingLookAlikes(ctx, sittingID)
+	if err != nil {
+		return Started{}, err
+	}
+	ids, err := DrillIDs(ctx, s.St, lookAlikes)
+	if err != nil {
+		return Started{}, err
+	}
+	if len(ids) == 0 {
+		return Started{}, ErrNothingToDrill
+	}
+	r, err := s.St.Rating(ctx, e.TopicID)
+	if err != nil {
+		return Started{}, err
+	}
+	settings, err := s.St.Settings(ctx)
+	if err != nil {
+		return Started{}, err
+	}
+	theta := r.Theta
+	id, err := s.St.CreateQuiz(ctx, store.Quiz{TopicID: e.TopicID, Length: len(ids), Target: settings.Target, StartedAt: s.now(),
+		SkillBefore: rating.Skill(r.Theta), MistakeSlots: []int{}, ThetaBefore: &theta, Kind: Drill, SittingID: &sittingID, DrillIDs: ids})
+	if err != nil {
+		return Started{}, err
+	}
+	return Started{QuizID: id, Length: len(ids), Kind: Drill}, nil
+}
+
+// DrillIDs are what a drill of these look-alikes asks: the IDs of those never
+// answered in a quiz, in the order given.
+func DrillIDs(ctx context.Context, st *store.Store, lookAlikes []store.Question) ([]int64, error) {
+	ids := make([]int64, len(lookAlikes))
+	for i, q := range lookAlikes {
+		ids[i] = q.ID
+	}
+	answered, err := st.AnsweredQuestions(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(ids, func(id int64) bool { return answered[id] }), nil
+}
+
 // Next returns the question at the quiz's current position: the same one
 // again if it hasn't been answered yet, otherwise a newly picked one.
 func (s *Service) Next(ctx context.Context, quizID int64) (Shown, error) {
@@ -300,6 +366,9 @@ func (s *Service) Next(ctx context.Context, quizID int64) (Shown, error) {
 		return s.shown(ctx, z, answers[n-1])
 	}
 	now := s.now()
+	if z.Kind == Drill {
+		return s.nextDrill(ctx, z, answers, done, now)
+	}
 	position := len(answers) + 1
 	el, err := s.St.Eligible(ctx, z.TopicID, quizID, now)
 	if err != nil {
@@ -406,6 +475,49 @@ func (s *Service) Next(ctx context.Context, quizID int64) (Shown, error) {
 	return s.shown(ctx, z, a)
 }
 
+// nextDrill shows a drill's next question: the first of its look-alikes not
+// asked yet that is still active, so one voided since the drill started is
+// skipped. With none left the drill finishes, and done is returned.
+func (s *Service) nextDrill(ctx context.Context, z store.Quiz, answers []store.Answer, done Shown, now time.Time) (Shown, error) {
+	asked := map[int64]bool{}
+	for _, a := range answers {
+		asked[a.QuestionID] = true
+	}
+	for _, id := range z.DrillIDs {
+		if asked[id] {
+			continue
+		}
+		q, err := s.St.Question(ctx, id)
+		if err != nil {
+			return Shown{}, err
+		}
+		if q.Status != "active" {
+			continue
+		}
+		r, err := s.St.Rating(ctx, z.TopicID)
+		if err != nil {
+			return Shown{}, err
+		}
+		seen, err := s.St.Seen(ctx, q.ID)
+		if err != nil {
+			return Shown{}, err
+		}
+		var order []int
+		s.withRand(func(rng *rand.Rand) { order = rng.Perm(len(q.Options)) })
+		a, err := s.St.InsertShown(ctx, store.Answer{QuizID: z.ID, Position: len(answers) + 1, QuestionID: q.ID, Slot: "rating",
+			OptionOrder: order, ShownAt: now, Repeat: seen, P: rating.Predict(r.Theta, q.B, guessFloor(q))})
+		if err != nil {
+			return Shown{}, err
+		}
+		return s.shown(ctx, z, a)
+	}
+	if err := s.St.FinishQuiz(ctx, z.ID, now); err != nil {
+		return Shown{}, err
+	}
+	done.Position = len(answers)
+	return done, nil
+}
+
 func (s *Service) names(ctx context.Context, topicID, subtopicID int64) (topic, slug, subtopic string, err error) {
 	tops, err := s.St.Topics(ctx)
 	if err != nil {
@@ -443,7 +555,7 @@ func (s *Service) shown(ctx context.Context, z store.Quiz, a store.Answer) (Show
 	}
 	return Shown{
 		QuizID: z.ID, Position: a.Position, Length: z.Length, Kind: z.Kind,
-		Thin: z.Kind != Check && a.Slot == "rating" && math.Abs(a.P-z.Target) > picker.FitWindow,
+		Thin: z.Kind == Practice && a.Slot == "rating" && math.Abs(a.P-z.Target) > picker.FitWindow,
 		Question: &ShownQuestion{ID: q.ID, Topic: topic, TopicSlug: slug, Subtopic: subtopic, Kind: q.Kind, Choose: q.Rules().ToPick(len(q.CorrectIDs())), Stem: q.Stem,
 			Code: q.Code, CodeLang: q.CodeLang, Options: opts},
 	}, nil
@@ -626,7 +738,7 @@ func (s *Service) Summary(ctx context.Context, quizID int64) (Summary, error) {
 		if a.RDAfter != nil {
 			lastRD = a.RDAfter
 		}
-		if z.Kind != Check && a.Slot == "rating" && math.Abs(a.P-z.Target) > picker.FitWindow {
+		if z.Kind == Practice && a.Slot == "rating" && math.Abs(a.P-z.Target) > picker.FitWindow {
 			sum.OffLevel++
 		}
 		q, err := s.St.Question(ctx, a.QuestionID)
@@ -697,7 +809,9 @@ func quizNotes(events []store.MistakeEvent, ms map[int64]store.Mistake) (cameBac
 	return cameBack, movedOn
 }
 
-// Flag takes a question out of use and undoes the mistake hits it caused.
+// Flag takes a question out of use, with its look-alikes, and undoes the
+// mistake hits and clears their answers caused, in quizzes and sittings. A
+// paper question is voided in every sitting of its paper.
 func (s *Service) Flag(ctx context.Context, questionID int64) error {
 	return s.St.FlagQuestion(ctx, questionID)
 }

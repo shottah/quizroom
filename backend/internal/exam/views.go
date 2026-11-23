@@ -244,10 +244,14 @@ func (s *Service) sittingView(ctx context.Context, id int64) (SittingView, error
 	if err != nil {
 		return SittingView{}, err
 	}
+	left, err := quiz.DrillIDs(ctx, s.St, lookAlikes)
+	if err != nil {
+		return SittingView{}, err
+	}
 	sc := SittingScore(e, byID, answers)
 	v.Results = &Results{Right: sc.Right, Counted: sc.Counted, Percent: sc.Percent, Voided: sc.Voided, Sections: sc.Sections,
 		UsedSeconds: UsedSeconds(sit), PassMark: e.PassMark, PassScale: e.PassScale, GuidePercent: GuidePercent(e.PassMark, e.PassScale),
-		Debrief: debriefState(job, sit.Debrief), LookAlikes: len(lookAlikes)}
+		Debrief: debriefState(job, sit.Debrief), LookAlikes: len(lookAlikes), DrillLeft: len(left)}
 	return v, nil
 }
 

@@ -895,7 +895,8 @@
           "kind": {
             "enum": [
               "practice",
-              "check"
+              "check",
+              "drill"
             ],
             "type": "string"
           },
@@ -937,7 +938,8 @@
           "kind": {
             "enum": [
               "practice",
-              "check"
+              "check",
+              "drill"
             ],
             "type": "string"
           },
@@ -1002,7 +1004,8 @@
           "kind": {
             "enum": [
               "practice",
-              "check"
+              "check",
+              "drill"
             ],
             "type": "string"
           },
@@ -1259,7 +1262,8 @@
           "kind": {
             "enum": [
               "practice",
-              "check"
+              "check",
+              "drill"
             ],
             "type": "string"
           },
@@ -1403,12 +1407,13 @@
           "kind": {
             "enum": [
               "practice",
-              "check"
+              "check",
+              "drill"
             ],
             "type": "string"
           },
           "length": {
-            "description": "the most questions it will ask; a check may stop earlier",
+            "description": "the most questions it will ask; a check may stop earlier, and a drill skips a look-alike voided since it started",
             "format": "int64",
             "type": "integer"
           },
@@ -1543,7 +1548,8 @@
           "kind": {
             "enum": [
               "practice",
-              "check"
+              "check",
+              "drill"
             ],
             "type": "string"
           },

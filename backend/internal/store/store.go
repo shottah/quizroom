@@ -166,8 +166,10 @@ type Quiz struct {
 	FinishedAt   *time.Time `json:"finished_at"`
 	SkillBefore  float64    `json:"skill_before"`
 	MistakeSlots []int      `json:"mistake_slots"`
-	Kind         string     `json:"kind"` // "practice" or "check"
+	Kind         string     `json:"kind"` // "practice", "check" or "drill"
 	ThetaBefore  *float64   `json:"theta_before"`
+	SittingID    *int64     `json:"sitting_id"` // the sitting a drill drills; nil for other kinds
+	DrillIDs     []int64    `json:"drill_ids"`  // the look-alikes a drill asks, in order; empty for other kinds
 }
 
 type Answer struct {
