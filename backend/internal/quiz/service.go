@@ -291,11 +291,18 @@ func (s *Service) StartCheck(ctx context.Context, topicSlug string) (Started, er
 // quiz that asks each of the sitting's look-alikes never answered, in the
 // paper order of the misses they mirror, all of them however many there are.
 // It has no mistake slots, and its answers are fed back and move the rating
-// as in practice. With none left it returns ErrNothingToDrill.
+// as in practice. A sitting's unfinished drill is returned as it is, to
+// resume, rather than a second one started. With none left to ask it returns
+// ErrNothingToDrill.
 func (s *Service) StartDrill(ctx context.Context, sittingID int64) (Started, error) {
 	sit, err := s.St.Sitting(ctx, sittingID)
 	if err != nil {
 		return Started{}, err
+	}
+	if open, err := s.St.UnfinishedDrill(ctx, sittingID); err != nil {
+		return Started{}, err
+	} else if open != nil {
+		return Started{QuizID: open.ID, Length: open.Length, Kind: Drill}, nil
 	}
 	p, err := s.St.Paper(ctx, sit.PaperID)
 	if err != nil {

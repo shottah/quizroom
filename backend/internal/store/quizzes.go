@@ -367,3 +367,16 @@ func (s *Store) TopicChecks(ctx context.Context, topicID int64, limit int) ([]Ch
 	}
 	return out, rows.Err()
 }
+
+// UnfinishedDrill is the sitting's newest drill quiz that isn't finished, or nil.
+func (s *Store) UnfinishedDrill(ctx context.Context, sittingID int64) (*Quiz, error) {
+	q, err := scanQuiz(s.pool.QueryRow(ctx, `SELECT `+quizCols+` FROM quizzes
+		WHERE sitting_id = $1 AND kind = 'drill' AND finished_at IS NULL ORDER BY id DESC LIMIT 1`, sittingID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &q, nil
+}

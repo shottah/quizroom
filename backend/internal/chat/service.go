@@ -52,13 +52,15 @@ type History struct {
 }
 
 type JobView struct {
-	ID      int64    `json:"id"`
-	Topic   string   `json:"topic" doc:"slug of the topic a button press asked Claude to write for; empty for typed messages"`
-	Status  string   `json:"status" enum:"queued,running,done,failed"`
-	Error   string   `json:"error"`
-	Reply   string   `json:"reply" doc:"the assistant's message once the job is done"`
-	Added   int      `json:"added"`
-	Dropped []string `json:"dropped"`
+	ID       int64    `json:"id"`
+	Topic    string   `json:"topic" doc:"slug of the topic a button press asked Claude to write for; empty for typed messages"`
+	Status   string   `json:"status" enum:"queued,running,done,failed"`
+	Error    string   `json:"error"`
+	Reply    string   `json:"reply" doc:"the assistant's message once the job is done"`
+	Added    int      `json:"added"`
+	Dropped  []string `json:"dropped"`
+	Kind     string   `json:"kind" enum:"chat,paper,debrief" doc:"what the job does: a chat message, a paper written, or a debrief"`
+	Progress string   `json:"progress" doc:"what a long job is doing now; empty otherwise"`
 }
 
 // Send queues a chat message.
@@ -131,7 +133,13 @@ func (s *Service) Job(ctx context.Context, id int64) (JobView, error) {
 	if err != nil {
 		return JobView{}, err
 	}
-	v := JobView{ID: j.ID, Status: j.Status, Error: j.Error, Dropped: []string{}}
+	v := JobView{ID: j.ID, Status: j.Status, Error: j.Error, Dropped: []string{}, Kind: "chat", Progress: j.Progress}
+	switch j.Request.Kind {
+	case store.JobPaper:
+		v.Kind = "paper"
+	case store.JobDebrief:
+		v.Kind = "debrief"
+	}
 	if j.Request.Generate {
 		v.Topic = j.Request.Page.Topic
 	}

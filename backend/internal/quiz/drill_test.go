@@ -320,3 +320,23 @@ func TestDrillSkipsFlaggedLookAlike(t *testing.T) {
 		t.Fatalf("results: %d look-alikes, %d left to drill; want 2 and 0", r.LookAlikes, r.DrillLeft)
 	}
 }
+
+func TestStartDrillResumesUnfinishedDrill(t *testing.T) {
+	svc, st, c := setup(t)
+	m := sitMissing(t, st, c)
+	m.debrief(t, st, c.now(), 3, 1, 2)
+	first, err := svc.StartDrill(ctx, m.sittingID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := svc.StartDrill(ctx, m.sittingID)
+	if err != nil || second.QuizID != first.QuizID || second.Length != first.Length || second.Kind != quiz.Drill {
+		t.Fatalf("second start %+v, %v; want the first drill %+v", second, err, first)
+	}
+	// No second drill was created: the next quiz made gets the following ID.
+	other, err := st.CreateQuiz(ctx, store.Quiz{TopicID: topicID(t, st, "docker"), Length: 1, Target: 0.75, StartedAt: c.now(),
+		SkillBefore: rating.StartSkill, MistakeSlots: []int{}, Kind: quiz.Practice})
+	if err != nil || other != first.QuizID+1 {
+		t.Fatalf("next quiz ID %d, %v; want %d", other, err, first.QuizID+1)
+	}
+}

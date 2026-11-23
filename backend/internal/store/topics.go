@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"quizroom/internal/format"
 	"quizroom/internal/rating"
@@ -201,4 +202,48 @@ func (s *Store) RecentStats(ctx context.Context, topicID int64, last int) (answe
 			WHERE z.topic_id = $1 AND a.answered_at IS NOT NULL ORDER BY a.answered_at DESC, a.id DESC LIMIT $2) r`,
 		topicID, last).Scan(&answered, &right, &expected)
 	return
+}
+
+// ExamRowStat is one exam on a topic's page: its papers, and the last
+// submitted sitting's score.
+type ExamRowStat struct {
+	ExamID      int64
+	Code, Name  string
+	Papers      int
+	LastRight   *int // nil until a sitting is submitted
+	LastCounted *int // the questions that counted: not flagged since
+	LastAt      *time.Time
+}
+
+// TopicExamRows lists a topic's exams, oldest first, each with its paper count
+// and the right and counted answers of its last submitted sitting.
+func (s *Store) TopicExamRows(ctx context.Context, topicID int64) ([]ExamRowStat, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT e.id, e.code, e.name,
+		  (SELECT count(*) FROM papers p WHERE p.exam_id = e.id)::int,
+		  l.right_n, l.counted_n, l.submitted_at
+		FROM exams e
+		LEFT JOIN LATERAL (
+		  SELECT si.submitted_at,
+		    (SELECT count(*) FROM sitting_answers sa JOIN questions q ON q.id = sa.question_id
+		       WHERE sa.sitting_id = si.id AND q.status <> 'flagged' AND sa.correct)::int AS right_n,
+		    (SELECT count(*) FROM sitting_answers sa JOIN questions q ON q.id = sa.question_id
+		       WHERE sa.sitting_id = si.id AND q.status <> 'flagged')::int AS counted_n
+		  FROM sittings si JOIN papers p ON p.id = si.paper_id
+		  WHERE p.exam_id = e.id AND si.submitted_at IS NOT NULL
+		  ORDER BY si.submitted_at DESC, si.id DESC LIMIT 1) l ON true
+		WHERE e.topic_id = $1 ORDER BY e.id`, topicID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ExamRowStat{}
+	for rows.Next() {
+		var r ExamRowStat
+		if err := rows.Scan(&r.ExamID, &r.Code, &r.Name, &r.Papers, &r.LastRight, &r.LastCounted, &r.LastAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }

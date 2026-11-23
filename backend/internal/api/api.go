@@ -15,6 +15,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 
 	"quizroom/internal/chat"
+	"quizroom/internal/exam"
 	"quizroom/internal/quiz"
 	"quizroom/internal/store"
 )
@@ -22,6 +23,7 @@ import (
 // Deps are the services the handlers call.
 type Deps struct {
 	Quiz   *quiz.Service
+	Exam   *exam.Service
 	Chat   *chat.Service
 	Store  *store.Store
 	Runner *chat.Client
@@ -76,6 +78,15 @@ type AnswerRequest struct {
 	Chosen   []int `json:"chosen" doc:"the IDs of the chosen options"`
 }
 
+type SaveAnswerRequest struct {
+	Chosen []int `json:"chosen" doc:"the IDs of the options ticked; empty clears the answer"`
+	Marked bool  `json:"marked" doc:"marked for review"`
+}
+
+type SubmitRequest struct {
+	Auto bool `json:"auto,omitempty" doc:"true when the clock ran out"`
+}
+
 type ChatRequest struct {
 	Text string            `json:"text"`
 	Page store.PageContext `json:"page"`
@@ -105,7 +116,9 @@ func fail(err error) error {
 		return huma.Error404NotFound("not found")
 	case errors.As(err, &ne):
 		return huma.Error409Conflict(ne.Error())
-	case errors.Is(err, store.ErrNotRetryable):
+	case errors.Is(err, store.ErrNotRetryable), errors.Is(err, exam.ErrWriting), errors.Is(err, store.ErrSittingOpen),
+		errors.Is(err, exam.ErrTimeUp), errors.Is(err, exam.ErrSubmitted), errors.Is(err, exam.ErrNotSubmitted),
+		errors.Is(err, quiz.ErrNothingToDrill):
 		return huma.Error409Conflict(err.Error())
 	case errors.Is(err, quiz.ErrBadChoice), errors.Is(err, chat.ErrBadText), errors.Is(err, quiz.ErrBadSource):
 		return huma.Error422UnprocessableEntity(err.Error())
@@ -185,6 +198,57 @@ func Register(a huma.API, d Deps) {
 	huma.Register(a, op("retry-job", http.MethodPost, "/api/jobs/{id}/retry", "Queue a failed chat job's request again"),
 		func(ctx context.Context, in *idIn) (*body[chat.Accepted], error) {
 			return out(d.Chat.Retry(ctx, in.ID))
+		})
+
+	huma.Register(a, op("get-exam", http.MethodGet, "/api/exams/{id}", "An exam's rubric, papers and sittings"),
+		func(ctx context.Context, in *idIn) (*body[exam.ExamView], error) { return out(d.Exam.Exam(ctx, in.ID)) })
+
+	huma.Register(a, op("write-paper", http.MethodPost, "/api/exams/{id}/papers", "Ask Claude to write the exam's next paper"),
+		func(ctx context.Context, in *idIn) (*body[chat.Accepted], error) {
+			id, err := d.Exam.WritePaper(ctx, in.ID)
+			return out(chat.Accepted{JobID: id}, err)
+		})
+
+	huma.Register(a, op("start-sitting", http.MethodPost, "/api/papers/{id}/sittings", "Sit a paper, with the clock running"),
+		func(ctx context.Context, in *idIn) (*body[exam.SittingStarted], error) {
+			return out(d.Exam.StartSitting(ctx, in.ID))
+		})
+
+	huma.Register(a, op("get-sitting", http.MethodGet, "/api/sittings/{id}", "A sitting: the paper as sat, and the results once submitted"),
+		func(ctx context.Context, in *idIn) (*body[exam.SittingView], error) {
+			return out(d.Exam.Sitting(ctx, in.ID))
+		})
+
+	huma.Register(a, op("save-answer", http.MethodPut, "/api/sittings/{id}/answers/{position}", "Save the ticks and the review mark of a question"),
+		func(ctx context.Context, in *struct {
+			ID       int64 `path:"id"`
+			Position int   `path:"position" minimum:"1"`
+			Body     SaveAnswerRequest
+		}) (*body[exam.SavedAnswer], error) {
+			return out(d.Exam.SaveAnswer(ctx, in.ID, in.Position, in.Body.Chosen, in.Body.Marked))
+		})
+
+	huma.Register(a, op("submit-sitting", http.MethodPost, "/api/sittings/{id}/submit", "Submit a sitting and score it"),
+		func(ctx context.Context, in *struct {
+			ID   int64 `path:"id"`
+			Body SubmitRequest
+		}) (*body[exam.SittingView], error) {
+			return out(d.Exam.Submit(ctx, in.ID, in.Body.Auto))
+		})
+
+	huma.Register(a, op("request-debrief", http.MethodPost, "/api/sittings/{id}/debrief", "Ask Claude to debrief a submitted sitting"),
+		func(ctx context.Context, in *idIn) (*body[chat.Accepted], error) {
+			id, err := d.Exam.RequestDebrief(ctx, in.ID)
+			return out(chat.Accepted{JobID: id}, err)
+		})
+
+	huma.Register(a, op("start-drill", http.MethodPost, "/api/sittings/{id}/drill", "Drill the look-alikes of a sitting's misses"),
+		func(ctx context.Context, in *idIn) (*body[quiz.Started], error) {
+			// Reading the sitting settles an overdue one first.
+			if _, err := d.Exam.Sitting(ctx, in.ID); err != nil {
+				return nil, fail(err)
+			}
+			return out(d.Quiz.StartDrill(ctx, in.ID))
 		})
 
 	huma.Register(a, op("list-mistakes", http.MethodGet, "/api/mistakes", "Mistakes, for one topic or all"),

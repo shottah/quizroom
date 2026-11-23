@@ -167,6 +167,20 @@ type Detail struct {
 	Recent      Recent         `json:"recent" doc:"the last 40 answers"`
 	Quizzes     []QuizRow      `json:"quizzes" doc:"the last 10 quizzes, newest first"`
 	Checks      []CheckRow     `json:"checks" doc:"finished skill checks, newest first"`
+	Exams       []ExamRow      `json:"exams" doc:"the topic's exams, oldest first"`
+}
+
+// ExamRow is one exam on a topic's page. It has plain fields rather than the
+// exam package's views, because exam imports quiz.
+type ExamRow struct {
+	ID          int64      `json:"id"`
+	Code        string     `json:"code"`
+	Name        string     `json:"name"`
+	Papers      int        `json:"papers"`
+	LastRight   *int       `json:"last_right" doc:"right answers in the last submitted sitting, or null"`
+	LastCounted *int       `json:"last_counted" doc:"questions that counted in it, or null"`
+	LastPercent *int       `json:"last_percent" doc:"its score as a whole percentage, or null"`
+	LastAt      *time.Time `json:"last_at" doc:"when it was submitted, or null"`
 }
 
 // recentAnswers and recentQuizzes size the topic page's "lately" figures.
@@ -400,11 +414,15 @@ func (s *Service) Detail(ctx context.Context, slug string) (Detail, error) {
 	if err != nil {
 		return Detail{}, err
 	}
+	exams, err := s.examRows(ctx, t.ID)
+	if err != nil {
+		return Detail{}, err
+	}
 	elo := rating.Elo(r.Theta)
 	return Detail{Slug: t.Slug, Name: t.Name, Description: t.Description, Elo: elo, Margin: rating.Margin(currentRD(r, s.now())),
 		Level:   rating.LevelOfElo(elo),
 		History: points, Subtopics: subtopicViews(stats), Mistakes: views, Bank: b,
-		Recent: Recent{Answered: answered, Right: right, Expected: expected}, Quizzes: quizRows(qs), Checks: checkPoints(checks)}, nil
+		Recent: Recent{Answered: answered, Right: right, Expected: expected}, Quizzes: quizRows(qs), Checks: checkPoints(checks), Exams: exams}, nil
 }
 
 // TopicSummary is the compact view an AI agent reads, for example before a mock interview.
@@ -491,4 +509,22 @@ func (s *Service) AddMistake(ctx context.Context, in AddMistakeInput) (MistakeVi
 		return MistakeView{}, err
 	}
 	return views[0], nil
+}
+
+// examRows are a topic's exams with each one's last submitted score.
+func (s *Service) examRows(ctx context.Context, topicID int64) ([]ExamRow, error) {
+	stats, err := s.St.TopicExamRows(ctx, topicID)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]ExamRow, len(stats))
+	for i, x := range stats {
+		rows[i] = ExamRow{ID: x.ExamID, Code: x.Code, Name: x.Name, Papers: x.Papers, LastRight: x.LastRight,
+			LastCounted: x.LastCounted, LastAt: x.LastAt}
+		if x.LastRight != nil && x.LastCounted != nil && *x.LastCounted > 0 {
+			p := int(math.Round(100 * float64(*x.LastRight) / float64(*x.LastCounted)))
+			rows[i].LastPercent = &p
+		}
+	}
+	return rows, nil
 }

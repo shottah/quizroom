@@ -17,6 +17,7 @@ import (
 
 	"quizroom/internal/api"
 	"quizroom/internal/chat"
+	"quizroom/internal/exam"
 	"quizroom/internal/quiz"
 	"quizroom/internal/runner"
 	"quizroom/internal/store"
@@ -117,7 +118,7 @@ func runServe() {
 		close(stopped)
 	}()
 
-	h := api.NewHandler(api.Deps{Quiz: quizzes, Chat: &chat.Service{St: st}, Store: st, Runner: rc}, api.Hosts(os.Getenv("ALLOWED_HOSTS")))
+	h := api.NewHandler(api.Deps{Quiz: quizzes, Exam: &exam.Service{St: st}, Chat: &chat.Service{St: st}, Store: st, Runner: rc}, api.Hosts(os.Getenv("ALLOWED_HOSTS")))
 	listen(":"+getenv("PORT", "8080"), h, 10*time.Second, stopWorker)
 	select {
 	case <-stopped:

@@ -4,15 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2/humatest"
 
 	"quizroom/internal/api"
 	"quizroom/internal/chat"
+	"quizroom/internal/exam"
+	"quizroom/internal/format"
 	"quizroom/internal/quiz"
 	"quizroom/internal/store"
 	"quizroom/internal/store/storetest"
@@ -37,7 +41,7 @@ func newAPI(t *testing.T) (humatest.TestAPI, *store.Store) {
 	st := storetest.New(t)
 	_, tapi := humatest.New(t, api.Config())
 	api.Register(tapi, api.Deps{
-		Quiz: &quiz.Service{St: st}, Chat: &chat.Service{St: st}, Store: st,
+		Quiz: &quiz.Service{St: st}, Exam: &exam.Service{St: st}, Chat: &chat.Service{St: st}, Store: st,
 		Runner: &chat.Client{BaseURL: "http://127.0.0.1:1"},
 	})
 	return tapi, st
@@ -242,5 +246,176 @@ func TestStartCheckOverHTTP(t *testing.T) {
 	}
 	if resp := tapi.Post("/api/quizzes", map[string]any{"topic": "docker"}); resp.Code != http.StatusOK || !strings.Contains(resp.Body.String(), `"kind":"practice"`) {
 		t.Fatalf("default kind: %d %s", resp.Code, resp.Body)
+	}
+}
+
+// seedPaper stores EX-100 in Docker with one paper of two single-answer
+// questions and one Choose-TWO question, and returns the exam's and the
+// paper's IDs.
+func seedPaper(t *testing.T, st *store.Store) (examID, paperID int64) {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Now()
+	e := format.NewExam{Topic: "docker", Code: "EX-100", Name: "Example Certification", Minutes: 130, PassMark: 720, PassScale: 1000,
+		DifficultyMin: 4, DifficultyMax: 8, Sections: []format.NewExamSection{{Name: "Section A", Questions: 3, Covers: "Compose"}}}
+	if _, _, err := st.ApplyReply(ctx, 0, format.Clean{Exam: &e}, now); err != nil {
+		t.Fatal(err)
+	}
+	topic, err := st.TopicBySlug(ctx, "docker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exams, err := st.TopicExams(ctx, topic.ID)
+	if err != nil || len(exams) != 1 {
+		t.Fatalf("%v %+v", err, exams)
+	}
+	single := []format.Option{{Text: "right", Correct: true, Explanation: "why"}, {Text: "wrong 1", Explanation: "why"},
+		{Text: "wrong 2", Explanation: "why"}, {Text: "wrong 3", Explanation: "why"}}
+	choose := []format.Option{{Text: "right 1", Correct: true, Explanation: "why"}, {Text: "right 2", Correct: true, Explanation: "why"},
+		{Text: "wrong 1", Explanation: "why"}, {Text: "wrong 2", Explanation: "why"}, {Text: "wrong 3", Explanation: "why"}}
+	var pq []store.PaperQuestion
+	for i := range 3 {
+		q := format.Question{Topic: "docker", Subtopic: "compose", Kind: format.Single, Difficulty: 5, Options: single,
+			Stem: fmt.Sprintf("Paper 1, question %d: which option meets the requirements?", i+1)}
+		if i == 2 {
+			q.Kind, q.Options, q.Stem = format.Choose, choose, "Paper 1, question 3: which TWO options meet the requirements? (Choose TWO.)"
+		}
+		pq = append(pq, store.PaperQuestion{SectionID: exams[0].Sections[0].ID, Position: i + 1, Question: q})
+	}
+	if _, err := st.StorePaper(ctx, exams[0].ID, 0, pq, now); err != nil {
+		t.Fatal(err)
+	}
+	papers, err := st.ExamPapers(ctx, exams[0].ID)
+	if err != nil || len(papers) != 1 {
+		t.Fatalf("%v %+v", err, papers)
+	}
+	return exams[0].ID, papers[0].ID
+}
+
+func TestExamFlowOverHTTP(t *testing.T) {
+	tapi, st := newAPI(t)
+	examID, paperID := seedPaper(t, st)
+
+	ev := decode[exam.ExamView](t, tapi.Get(fmt.Sprintf("/api/exams/%d", examID)).Body)
+	if ev.Code != "EX-100" || len(ev.Papers) != 1 || ev.Papers[0].Questions != 3 || ev.Open != nil {
+		t.Fatalf("%+v", ev)
+	}
+	resp := tapi.Post(fmt.Sprintf("/api/papers/%d/sittings", paperID))
+	if resp.Code != 200 {
+		t.Fatalf("%d %s", resp.Code, resp.Body)
+	}
+	id := decode[exam.SittingStarted](t, resp.Body).SittingID
+	sit := decode[exam.SittingView](t, tapi.Get(fmt.Sprintf("/api/sittings/%d", id)).Body)
+	if sit.Submitted || sit.Results != nil || len(sit.Questions) != 3 {
+		t.Fatalf("%+v", sit)
+	}
+	// Tick the first option shown of question 1, whichever it is.
+	opt := sit.Questions[0].Options[0].ID
+	resp = tapi.Put(fmt.Sprintf("/api/sittings/%d/answers/1", id), map[string]any{"chosen": []int{opt}, "marked": true})
+	if saved := decode[exam.SavedAnswer](t, resp.Body); resp.Code != 200 || saved.Position != 1 || !saved.Marked || len(saved.Chosen) != 1 {
+		t.Fatalf("%d %+v", resp.Code, saved)
+	}
+	resp = tapi.Post(fmt.Sprintf("/api/sittings/%d/submit", id), map[string]any{})
+	if resp.Code != 200 {
+		t.Fatalf("%d %s", resp.Code, resp.Body)
+	}
+	done := decode[exam.SittingView](t, tapi.Get(fmt.Sprintf("/api/sittings/%d", id)).Body)
+	if !done.Submitted || done.Results == nil || done.Results.Counted != 3 || done.Results.PassMark != 720 || len(done.Results.Sections) != 1 {
+		t.Fatalf("%+v", done.Results)
+	}
+	if resp := tapi.Post(fmt.Sprintf("/api/sittings/%d/drill", id)); resp.Code != http.StatusConflict {
+		t.Fatalf("drill with no look-alikes: %d %s", resp.Code, resp.Body)
+	}
+	if resp := tapi.Post(fmt.Sprintf("/api/questions/%d/flag", done.Questions[0].QuestionID)); resp.Code != http.StatusNoContent {
+		t.Fatalf("flag: %d %s", resp.Code, resp.Body)
+	}
+	ev = decode[exam.ExamView](t, tapi.Get(fmt.Sprintf("/api/exams/%d", examID)).Body)
+	if ev.Papers[0].Voided != 1 {
+		t.Fatalf("voided %d", ev.Papers[0].Voided)
+	}
+}
+
+func TestSittingConflictsOverHTTP(t *testing.T) {
+	tapi, st := newAPI(t)
+	_, paperID := seedPaper(t, st)
+	start := fmt.Sprintf("/api/papers/%d/sittings", paperID)
+	id := decode[exam.SittingStarted](t, tapi.Post(start).Body).SittingID
+	if resp := tapi.Post(start); resp.Code != http.StatusConflict {
+		t.Fatalf("second sitting: %d %s", resp.Code, resp.Body)
+	}
+	sit := decode[exam.SittingView](t, tapi.Get(fmt.Sprintf("/api/sittings/%d", id)).Body)
+	var pos int
+	var ids []int
+	for _, q := range sit.Questions {
+		if q.Kind == "choose" {
+			pos = q.Position
+			for _, o := range q.Options[:3] {
+				ids = append(ids, o.ID)
+			}
+		}
+	}
+	answer := fmt.Sprintf("/api/sittings/%d/answers/%d", id, pos)
+	if resp := tapi.Put(answer, map[string]any{"chosen": ids, "marked": false}); resp.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("three ticks on Choose TWO: %d %s", resp.Code, resp.Body)
+	}
+	if resp := tapi.Post(fmt.Sprintf("/api/sittings/%d/submit", id), map[string]any{"auto": false}); resp.Code != 200 {
+		t.Fatalf("submit: %d %s", resp.Code, resp.Body)
+	}
+	if resp := tapi.Put(answer, map[string]any{"chosen": ids[:2], "marked": false}); resp.Code != http.StatusConflict {
+		t.Fatalf("answer after submitting: %d %s", resp.Code, resp.Body)
+	}
+}
+
+func TestWritePaperOverHTTP(t *testing.T) {
+	tapi, st := newAPI(t)
+	examID, _ := seedPaper(t, st)
+	path := fmt.Sprintf("/api/exams/%d/papers", examID)
+	resp := tapi.Post(path)
+	if resp.Code != 200 || decode[chat.Accepted](t, resp.Body).JobID == 0 {
+		t.Fatalf("%d %s", resp.Code, resp.Body)
+	}
+	if resp := tapi.Post(path); resp.Code != http.StatusConflict {
+		t.Fatalf("second call: %d %s", resp.Code, resp.Body)
+	}
+	if resp := tapi.Post("/api/exams/9999/papers"); resp.Code != http.StatusNotFound {
+		t.Fatalf("unknown exam: %d", resp.Code)
+	}
+}
+
+func TestTopicListsExams(t *testing.T) {
+	tapi, st := newAPI(t)
+	examID, paperID := seedPaper(t, st)
+	d := decode[quiz.Detail](t, tapi.Get("/api/topics/docker").Body)
+	if len(d.Exams) != 1 || d.Exams[0].ID != examID || d.Exams[0].Code != "EX-100" || d.Exams[0].Papers != 1 ||
+		d.Exams[0].LastRight != nil || d.Exams[0].LastPercent != nil {
+		t.Fatalf("%+v", d.Exams)
+	}
+	id := decode[exam.SittingStarted](t, tapi.Post(fmt.Sprintf("/api/papers/%d/sittings", paperID)).Body).SittingID
+	tapi.Post(fmt.Sprintf("/api/sittings/%d/submit", id), map[string]any{})
+	d = decode[quiz.Detail](t, tapi.Get("/api/topics/docker").Body)
+	x := d.Exams[0]
+	if x.LastRight == nil || *x.LastRight != 0 || x.LastCounted == nil || *x.LastCounted != 3 || x.LastPercent == nil || *x.LastPercent != 0 || x.LastAt == nil {
+		t.Fatalf("%+v", x)
+	}
+	if other := decode[quiz.Detail](t, tapi.Get("/api/topics/kubernetes").Body); other.Exams == nil || len(other.Exams) != 0 {
+		t.Fatalf("%+v", other.Exams)
+	}
+}
+
+func TestJobViewShowsKindAndProgress(t *testing.T) {
+	tapi, st := newAPI(t)
+	ctx := context.Background()
+	examID, _ := seedPaper(t, st)
+	jobID := decode[chat.Accepted](t, tapi.Post(fmt.Sprintf("/api/exams/%d/papers", examID)).Body).JobID
+	if err := st.SetJobProgress(ctx, jobID, "Writing EX-100 paper 2: part 3 of 8"); err != nil {
+		t.Fatal(err)
+	}
+	j := decode[chat.JobView](t, tapi.Get(fmt.Sprintf("/api/jobs/%d", jobID)).Body)
+	if j.Kind != "paper" || j.Progress != "Writing EX-100 paper 2: part 3 of 8" {
+		t.Fatalf("%+v", j)
+	}
+	chatID, _ := st.CreateChatJob(ctx, "hi", "message", store.JobRequest{Text: "hi"})
+	if c := decode[chat.JobView](t, tapi.Get(fmt.Sprintf("/api/jobs/%d", chatID)).Body); c.Kind != "chat" || c.Progress != "" {
+		t.Fatalf("%+v", c)
 	}
 }

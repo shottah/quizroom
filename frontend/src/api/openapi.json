@@ -339,6 +339,44 @@
         ],
         "type": "object"
       },
+      "DebriefState": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "description": "why the latest debrief job failed",
+            "type": "string"
+          },
+          "job_id": {
+            "description": "the latest debrief job, or null",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "none",
+              "queued",
+              "running",
+              "done",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "description": "Claude's debrief, once done",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "text",
+          "error",
+          "job_id"
+        ],
+        "type": "object"
+      },
       "Detail": {
         "additionalProperties": false,
         "properties": {
@@ -362,6 +400,16 @@
             "description": "0–300",
             "format": "int64",
             "type": "integer"
+          },
+          "exams": {
+            "description": "the topic's exams, oldest first",
+            "items": {
+              "$ref": "#/components/schemas/ExamRow"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "history": {
             "items": {
@@ -432,7 +480,8 @@
           "bank",
           "recent",
           "quizzes",
-          "checks"
+          "checks",
+          "exams"
         ],
         "type": "object"
       },
@@ -508,6 +557,180 @@
         },
         "type": "object"
       },
+      "ExamRow": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "last_at": {
+            "description": "when it was submitted, or null",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_counted": {
+            "description": "questions that counted in it, or null",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last_percent": {
+            "description": "its score as a whole percentage, or null",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last_right": {
+            "description": "right answers in the last submitted sitting, or null",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "papers": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "papers",
+          "last_right",
+          "last_counted",
+          "last_percent",
+          "last_at"
+        ],
+        "type": "object"
+      },
+      "ExamView": {
+        "additionalProperties": false,
+        "properties": {
+          "choose": {
+            "description": "multiple-response questions per paper",
+            "format": "int64",
+            "type": "integer"
+          },
+          "code": {
+            "type": "string"
+          },
+          "guide_percent": {
+            "description": "the pass mark as a rough raw percentage: pass mark ÷ scale",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "length": {
+            "description": "questions per paper: the sections' counts added up",
+            "format": "int64",
+            "type": "integer"
+          },
+          "locked": {
+            "description": "a paper exists, so the rubric can't be changed",
+            "type": "boolean"
+          },
+          "minutes": {
+            "description": "the time limit",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "next_paper": {
+            "description": "the number the next paper written gets",
+            "format": "int64",
+            "type": "integer"
+          },
+          "notes": {
+            "description": "the writing notes",
+            "type": "string"
+          },
+          "open": {
+            "$ref": "#/components/schemas/OpenSitting",
+            "description": "the open sitting, of this exam or another, or null"
+          },
+          "papers": {
+            "description": "by number",
+            "items": {
+              "$ref": "#/components/schemas/PaperView"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "pass_mark": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pass_scale": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sections": {
+            "description": "in the rubric's order",
+            "items": {
+              "$ref": "#/components/schemas/SectionView"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "topic": {
+            "description": "topic slug",
+            "type": "string"
+          },
+          "topic_name": {
+            "type": "string"
+          },
+          "writing": {
+            "description": "Claude is writing a paper for this exam now",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "topic",
+          "topic_name",
+          "minutes",
+          "pass_mark",
+          "pass_scale",
+          "guide_percent",
+          "choose",
+          "length",
+          "next_paper",
+          "notes",
+          "sections",
+          "locked",
+          "writing",
+          "papers",
+          "open"
+        ],
+        "type": "object"
+      },
       "History": {
         "additionalProperties": false,
         "properties": {
@@ -558,6 +781,19 @@
             "format": "int64",
             "type": "integer"
           },
+          "kind": {
+            "description": "what the job does: a chat message, a paper written, or a debrief",
+            "enum": [
+              "chat",
+              "paper",
+              "debrief"
+            ],
+            "type": "string"
+          },
+          "progress": {
+            "description": "what a long job is doing now; empty otherwise",
+            "type": "string"
+          },
           "reply": {
             "description": "the assistant's message once the job is done",
             "type": "string"
@@ -583,7 +819,9 @@
           "error",
           "reply",
           "added",
-          "dropped"
+          "dropped",
+          "kind",
+          "progress"
         ],
         "type": "object"
       },
@@ -788,6 +1026,35 @@
         ],
         "type": "object"
       },
+      "OpenSitting": {
+        "additionalProperties": false,
+        "properties": {
+          "deadline": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "exam": {
+            "description": "its exam's code",
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "paper": {
+            "description": "its paper's number",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "exam",
+          "paper",
+          "deadline"
+        ],
+        "type": "object"
+      },
       "OptionFeedback": {
         "additionalProperties": false,
         "properties": {
@@ -859,7 +1126,9 @@
               "topic",
               "quiz",
               "feedback",
-              "settings"
+              "settings",
+              "exam",
+              "sitting"
             ],
             "type": "string"
           },
@@ -878,6 +1147,47 @@
           "topic",
           "question_id",
           "chosen"
+        ],
+        "type": "object"
+      },
+      "PaperView": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "number": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "questions": {
+            "description": "every question written, voided ones included",
+            "format": "int64",
+            "type": "integer"
+          },
+          "sittings": {
+            "description": "newest first",
+            "items": {
+              "$ref": "#/components/schemas/SittingBrief"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "voided": {
+            "description": "questions flagged as wrong, which no longer count",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "questions",
+          "voided",
+          "sittings"
         ],
         "type": "object"
       },
@@ -1160,6 +1470,85 @@
         ],
         "type": "object"
       },
+      "Results": {
+        "additionalProperties": false,
+        "properties": {
+          "counted": {
+            "description": "the questions that count: the sitting's, less any voided",
+            "format": "int64",
+            "type": "integer"
+          },
+          "debrief": {
+            "$ref": "#/components/schemas/DebriefState"
+          },
+          "drill_left": {
+            "description": "look-alikes not answered yet",
+            "format": "int64",
+            "type": "integer"
+          },
+          "guide_percent": {
+            "description": "the pass mark as a rough raw percentage: pass mark ÷ scale",
+            "format": "int64",
+            "type": "integer"
+          },
+          "look_alikes": {
+            "description": "look-alike questions the debrief wrote",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pass_mark": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pass_scale": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "percent": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "right": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sections": {
+            "description": "in the rubric's order",
+            "items": {
+              "$ref": "#/components/schemas/SectionScore"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "used_seconds": {
+            "description": "the time used, at most the time limit",
+            "format": "int64",
+            "type": "integer"
+          },
+          "voided": {
+            "description": "questions flagged as wrong since, which no longer count",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "right",
+          "counted",
+          "percent",
+          "voided",
+          "sections",
+          "used_seconds",
+          "pass_mark",
+          "pass_scale",
+          "guide_percent",
+          "debrief",
+          "look_alikes",
+          "drill_left"
+        ],
+        "type": "object"
+      },
       "ReviewItem": {
         "additionalProperties": false,
         "properties": {
@@ -1222,6 +1611,105 @@
           "code_lang",
           "correct",
           "options"
+        ],
+        "type": "object"
+      },
+      "SaveAnswerRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "chosen": {
+            "description": "the IDs of the options ticked; empty clears the answer",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "marked": {
+            "description": "marked for review",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "chosen",
+          "marked"
+        ],
+        "type": "object"
+      },
+      "SavedAnswer": {
+        "additionalProperties": false,
+        "properties": {
+          "chosen": {
+            "description": "the option IDs ticked, ascending; empty when the answer was cleared",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "marked": {
+            "description": "marked for review",
+            "type": "boolean"
+          },
+          "position": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "position",
+          "chosen",
+          "marked"
+        ],
+        "type": "object"
+      },
+      "SectionScore": {
+        "additionalProperties": false,
+        "properties": {
+          "counted": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "right": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "right",
+          "counted"
+        ],
+        "type": "object"
+      },
+      "SectionView": {
+        "additionalProperties": false,
+        "properties": {
+          "covers": {
+            "description": "what the section covers",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "questions": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "questions",
+          "covers"
         ],
         "type": "object"
       },
@@ -1379,6 +1867,266 @@
         ],
         "type": "object"
       },
+      "SittingBrief": {
+        "additionalProperties": false,
+        "properties": {
+          "counted": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "percent": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "resit": {
+            "type": "boolean"
+          },
+          "right": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "submitted": {
+            "type": "boolean"
+          },
+          "timed_out": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "started_at",
+          "submitted",
+          "resit",
+          "timed_out",
+          "right",
+          "counted",
+          "percent"
+        ],
+        "type": "object"
+      },
+      "SittingQuestion": {
+        "additionalProperties": false,
+        "properties": {
+          "choose": {
+            "description": "how many options to pick for a Choose-N question; 0 otherwise",
+            "format": "int64",
+            "type": "integer"
+          },
+          "chosen": {
+            "description": "the option IDs ticked",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "code_lang": {
+            "type": "string"
+          },
+          "correct": {
+            "description": "false until submitted",
+            "type": "boolean"
+          },
+          "dispute": {
+            "description": "why Claude's debrief thinks the key may be wrong, or empty",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "single",
+              "choose"
+            ],
+            "type": "string"
+          },
+          "marked": {
+            "description": "marked for review",
+            "type": "boolean"
+          },
+          "options": {
+            "description": "in this sitting's order",
+            "items": {
+              "$ref": "#/components/schemas/ShownOption"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "position": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "question_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "review": {
+            "description": "the key, the explanations and the learner's choices, in this sitting's order; empty until submitted",
+            "items": {
+              "$ref": "#/components/schemas/OptionFeedback"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "section": {
+            "description": "the rubric section's name; empty until submitted",
+            "type": "string"
+          },
+          "stem": {
+            "type": "string"
+          },
+          "subtopic": {
+            "description": "subtopic name; empty until submitted",
+            "type": "string"
+          },
+          "voided": {
+            "description": "flagged as wrong, so it no longer counts; false until submitted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "position",
+          "question_id",
+          "kind",
+          "choose",
+          "stem",
+          "code",
+          "code_lang",
+          "options",
+          "chosen",
+          "marked",
+          "section",
+          "subtopic",
+          "correct",
+          "voided",
+          "review",
+          "dispute"
+        ],
+        "type": "object"
+      },
+      "SittingStarted": {
+        "additionalProperties": false,
+        "properties": {
+          "sitting_id": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sitting_id"
+        ],
+        "type": "object"
+      },
+      "SittingView": {
+        "additionalProperties": false,
+        "properties": {
+          "deadline": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "exam": {
+            "description": "the exam's code",
+            "type": "string"
+          },
+          "exam_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "exam_name": {
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "minutes": {
+            "description": "the time limit",
+            "format": "int64",
+            "type": "integer"
+          },
+          "now": {
+            "description": "the server's clock when this was read, so time left doesn't depend on the browser's clock",
+            "format": "date-time",
+            "type": "string"
+          },
+          "paper": {
+            "description": "the paper's number",
+            "format": "int64",
+            "type": "integer"
+          },
+          "questions": {
+            "description": "by position",
+            "items": {
+              "$ref": "#/components/schemas/SittingQuestion"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "resit": {
+            "description": "the paper had been sat before",
+            "type": "boolean"
+          },
+          "results": {
+            "$ref": "#/components/schemas/Results",
+            "description": "the score and the debrief; null until submitted"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "submitted": {
+            "type": "boolean"
+          },
+          "timed_out": {
+            "description": "submitted because time ran out, not by a press",
+            "type": "boolean"
+          },
+          "topic": {
+            "description": "topic slug",
+            "type": "string"
+          },
+          "topic_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "exam_id",
+          "exam",
+          "exam_name",
+          "topic",
+          "topic_name",
+          "paper",
+          "minutes",
+          "resit",
+          "submitted",
+          "timed_out",
+          "started_at",
+          "deadline",
+          "now",
+          "questions",
+          "results"
+        ],
+        "type": "object"
+      },
       "StartQuizRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1465,6 +2213,16 @@
           "questions",
           "last_error"
         ],
+        "type": "object"
+      },
+      "SubmitRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "auto": {
+            "description": "true when the clock ran out",
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "SubtopicView": {
@@ -1765,6 +2523,84 @@
         "summary": "Send a chat message"
       }
     },
+    "/api/exams/{id}": {
+      "get": {
+        "operationId": "get-exam",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExamView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "An exam's rubric, papers and sittings"
+      }
+    },
+    "/api/exams/{id}/papers": {
+      "post": {
+        "operationId": "write-paper",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Ask Claude to write the exam's next paper"
+      }
+    },
     "/api/jobs/{id}": {
       "get": {
         "operationId": "get-job",
@@ -1923,6 +2759,45 @@
           }
         },
         "summary": "Add a mistake, for example from an AI agent after a mock interview"
+      }
+    },
+    "/api/papers/{id}/sittings": {
+      "post": {
+        "operationId": "start-sitting",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SittingStarted"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Sit a paper, with the clock running"
       }
     },
     "/api/questions/{id}/flag": {
@@ -2184,6 +3059,231 @@
           }
         },
         "summary": "Save settings"
+      }
+    },
+    "/api/sittings/{id}": {
+      "get": {
+        "operationId": "get-sitting",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SittingView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "A sitting: the paper as sat, and the results once submitted"
+      }
+    },
+    "/api/sittings/{id}/answers/{position}": {
+      "put": {
+        "operationId": "save-answer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "position",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveAnswerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedAnswer"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Save the ticks and the review mark of a question"
+      }
+    },
+    "/api/sittings/{id}/debrief": {
+      "post": {
+        "operationId": "request-debrief",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Ask Claude to debrief a submitted sitting"
+      }
+    },
+    "/api/sittings/{id}/drill": {
+      "post": {
+        "operationId": "start-drill",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Started"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Drill the look-alikes of a sitting's misses"
+      }
+    },
+    "/api/sittings/{id}/submit": {
+      "post": {
+        "operationId": "submit-sitting",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SittingView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Submit a sitting and score it"
       }
     },
     "/api/status": {

@@ -196,7 +196,7 @@ type Answer struct {
 
 // PageContext is where the learner was when they sent a chat message.
 type PageContext struct {
-	Page       string `json:"page" enum:"home,topic,quiz,feedback,settings" doc:"the page the chat was opened on"`
+	Page       string `json:"page" enum:"home,topic,quiz,feedback,settings,exam,sitting" doc:"the page the chat was opened on"`
 	Topic      string `json:"topic" doc:"topic slug, or empty"`
 	QuestionID int64  `json:"question_id" doc:"the question on screen, or 0"`
 	Chosen     []int  `json:"chosen" doc:"the option IDs the learner chose on that question"`

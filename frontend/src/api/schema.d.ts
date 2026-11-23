@@ -22,6 +22,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/exams/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An exam's rubric, papers and sittings */
+        get: operations["get-exam"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exams/{id}/papers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask Claude to write the exam's next paper */
+        post: operations["write-paper"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs/{id}": {
         parameters: {
             query?: never;
@@ -68,6 +102,23 @@ export interface paths {
         put?: never;
         /** Add a mistake, for example from an AI agent after a mock interview */
         post: operations["add-mistake"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/papers/{id}/sittings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sit a paper, with the clock running */
+        post: operations["start-sitting"];
         delete?: never;
         options?: never;
         head?: never;
@@ -171,6 +222,91 @@ export interface paths {
         /** Save settings */
         put: operations["put-settings"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sittings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A sitting: the paper as sat, and the results once submitted */
+        get: operations["get-sitting"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sittings/{id}/answers/{position}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save the ticks and the review mark of a question */
+        put: operations["save-answer"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sittings/{id}/debrief": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask Claude to debrief a submitted sitting */
+        post: operations["request-debrief"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sittings/{id}/drill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Drill the look-alikes of a sitting's misses */
+        post: operations["start-drill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sittings/{id}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit a sitting and score it */
+        post: operations["submit-sitting"];
         delete?: never;
         options?: never;
         head?: never;
@@ -396,6 +532,19 @@ export interface components {
             /** Format: int64 */
             quiz_id: number;
         };
+        DebriefState: {
+            /** @description why the latest debrief job failed */
+            error: string;
+            /**
+             * Format: int64
+             * @description the latest debrief job, or null
+             */
+            job_id: number | null;
+            /** @enum {string} */
+            status: "none" | "queued" | "running" | "done" | "failed";
+            /** @description Claude's debrief, once done */
+            text: string;
+        };
         Detail: {
             bank: components["schemas"]["Bank"];
             /** @description finished skill checks, newest first */
@@ -406,6 +555,8 @@ export interface components {
              * @description 0–300
              */
             elo: number;
+            /** @description the topic's exams, oldest first */
+            exams: components["schemas"]["ExamRow"][] | null;
             history: components["schemas"]["Point"][] | null;
             level: string;
             /**
@@ -463,6 +614,84 @@ export interface components {
              */
             type: string;
         };
+        ExamRow: {
+            code: string;
+            /** Format: int64 */
+            id: number;
+            /**
+             * Format: date-time
+             * @description when it was submitted, or null
+             */
+            last_at: string | null;
+            /**
+             * Format: int64
+             * @description questions that counted in it, or null
+             */
+            last_counted: number | null;
+            /**
+             * Format: int64
+             * @description its score as a whole percentage, or null
+             */
+            last_percent: number | null;
+            /**
+             * Format: int64
+             * @description right answers in the last submitted sitting, or null
+             */
+            last_right: number | null;
+            name: string;
+            /** Format: int64 */
+            papers: number;
+        };
+        ExamView: {
+            /**
+             * Format: int64
+             * @description multiple-response questions per paper
+             */
+            choose: number;
+            code: string;
+            /**
+             * Format: int64
+             * @description the pass mark as a rough raw percentage: pass mark ÷ scale
+             */
+            guide_percent: number;
+            /** Format: int64 */
+            id: number;
+            /**
+             * Format: int64
+             * @description questions per paper: the sections' counts added up
+             */
+            length: number;
+            /** @description a paper exists, so the rubric can't be changed */
+            locked: boolean;
+            /**
+             * Format: int64
+             * @description the time limit
+             */
+            minutes: number;
+            name: string;
+            /**
+             * Format: int64
+             * @description the number the next paper written gets
+             */
+            next_paper: number;
+            /** @description the writing notes */
+            notes: string;
+            /** @description the open sitting, of this exam or another, or null */
+            open: components["schemas"]["OpenSitting"];
+            /** @description by number */
+            papers: components["schemas"]["PaperView"][] | null;
+            /** Format: int64 */
+            pass_mark: number;
+            /** Format: int64 */
+            pass_scale: number;
+            /** @description in the rubric's order */
+            sections: components["schemas"]["SectionView"][] | null;
+            /** @description topic slug */
+            topic: string;
+            topic_name: string;
+            /** @description Claude is writing a paper for this exam now */
+            writing: boolean;
+        };
         History: {
             messages: components["schemas"]["Message"][] | null;
             /**
@@ -478,6 +707,13 @@ export interface components {
             error: string;
             /** Format: int64 */
             id: number;
+            /**
+             * @description what the job does: a chat message, a paper written, or a debrief
+             * @enum {string}
+             */
+            kind: "chat" | "paper" | "debrief";
+            /** @description what a long job is doing now; empty otherwise */
+            progress: string;
             /** @description the assistant's message once the job is done */
             reply: string;
             /** @enum {string} */
@@ -562,6 +798,19 @@ export interface components {
             /** @description topic slug */
             topic: string;
         };
+        OpenSitting: {
+            /** Format: date-time */
+            deadline: string;
+            /** @description its exam's code */
+            exam: string;
+            /** Format: int64 */
+            id: number;
+            /**
+             * Format: int64
+             * @description its paper's number
+             */
+            paper: number;
+        };
         OptionFeedback: {
             chosen: boolean;
             correct: boolean;
@@ -583,7 +832,7 @@ export interface components {
              * @description the page the chat was opened on
              * @enum {string}
              */
-            page: "home" | "topic" | "quiz" | "feedback" | "settings";
+            page: "home" | "topic" | "quiz" | "feedback" | "settings" | "exam" | "sitting";
             /**
              * Format: int64
              * @description the question on screen, or 0
@@ -591,6 +840,24 @@ export interface components {
             question_id: number;
             /** @description topic slug, or empty */
             topic: string;
+        };
+        PaperView: {
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            number: number;
+            /**
+             * Format: int64
+             * @description every question written, voided ones included
+             */
+            questions: number;
+            /** @description newest first */
+            sittings: components["schemas"]["SittingBrief"][] | null;
+            /**
+             * Format: int64
+             * @description questions flagged as wrong, which no longer count
+             */
+            voided: number;
         };
         Point: {
             /** Format: date-time */
@@ -693,6 +960,49 @@ export interface components {
              */
             p: number;
         };
+        Results: {
+            /**
+             * Format: int64
+             * @description the questions that count: the sitting's, less any voided
+             */
+            counted: number;
+            debrief: components["schemas"]["DebriefState"];
+            /**
+             * Format: int64
+             * @description look-alikes not answered yet
+             */
+            drill_left: number;
+            /**
+             * Format: int64
+             * @description the pass mark as a rough raw percentage: pass mark ÷ scale
+             */
+            guide_percent: number;
+            /**
+             * Format: int64
+             * @description look-alike questions the debrief wrote
+             */
+            look_alikes: number;
+            /** Format: int64 */
+            pass_mark: number;
+            /** Format: int64 */
+            pass_scale: number;
+            /** Format: int64 */
+            percent: number;
+            /** Format: int64 */
+            right: number;
+            /** @description in the rubric's order */
+            sections: components["schemas"]["SectionScore"][] | null;
+            /**
+             * Format: int64
+             * @description the time used, at most the time limit
+             */
+            used_seconds: number;
+            /**
+             * Format: int64
+             * @description questions flagged as wrong since, which no longer count
+             */
+            voided: number;
+        };
         ReviewItem: {
             /**
              * Format: int64
@@ -713,6 +1023,34 @@ export interface components {
             stem: string;
             /** @description subtopic name */
             subtopic: string;
+        };
+        SaveAnswerRequest: {
+            /** @description the IDs of the options ticked; empty clears the answer */
+            chosen: number[] | null;
+            /** @description marked for review */
+            marked: boolean;
+        };
+        SavedAnswer: {
+            /** @description the option IDs ticked, ascending; empty when the answer was cleared */
+            chosen: number[] | null;
+            /** @description marked for review */
+            marked: boolean;
+            /** Format: int64 */
+            position: number;
+        };
+        SectionScore: {
+            /** Format: int64 */
+            counted: number;
+            name: string;
+            /** Format: int64 */
+            right: number;
+        };
+        SectionView: {
+            /** @description what the section covers */
+            covers: string;
+            name: string;
+            /** Format: int64 */
+            questions: number;
         };
         Settings: {
             /**
@@ -769,6 +1107,99 @@ export interface components {
             topic: string;
             topic_slug: string;
         };
+        SittingBrief: {
+            /** Format: int64 */
+            counted: number;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            percent: number;
+            resit: boolean;
+            /** Format: int64 */
+            right: number;
+            /** Format: date-time */
+            started_at: string;
+            submitted: boolean;
+            timed_out: boolean;
+        };
+        SittingQuestion: {
+            /**
+             * Format: int64
+             * @description how many options to pick for a Choose-N question; 0 otherwise
+             */
+            choose: number;
+            /** @description the option IDs ticked */
+            chosen: number[] | null;
+            code: string;
+            code_lang: string;
+            /** @description false until submitted */
+            correct: boolean;
+            /** @description why Claude's debrief thinks the key may be wrong, or empty */
+            dispute: string;
+            /** @enum {string} */
+            kind: "single" | "choose";
+            /** @description marked for review */
+            marked: boolean;
+            /** @description in this sitting's order */
+            options: components["schemas"]["ShownOption"][] | null;
+            /** Format: int64 */
+            position: number;
+            /** Format: int64 */
+            question_id: number;
+            /** @description the key, the explanations and the learner's choices, in this sitting's order; empty until submitted */
+            review: components["schemas"]["OptionFeedback"][] | null;
+            /** @description the rubric section's name; empty until submitted */
+            section: string;
+            stem: string;
+            /** @description subtopic name; empty until submitted */
+            subtopic: string;
+            /** @description flagged as wrong, so it no longer counts; false until submitted */
+            voided: boolean;
+        };
+        SittingStarted: {
+            /** Format: int64 */
+            sitting_id: number;
+        };
+        SittingView: {
+            /** Format: date-time */
+            deadline: string;
+            /** @description the exam's code */
+            exam: string;
+            /** Format: int64 */
+            exam_id: number;
+            exam_name: string;
+            /** Format: int64 */
+            id: number;
+            /**
+             * Format: int64
+             * @description the time limit
+             */
+            minutes: number;
+            /**
+             * Format: date-time
+             * @description the server's clock when this was read, so time left doesn't depend on the browser's clock
+             */
+            now: string;
+            /**
+             * Format: int64
+             * @description the paper's number
+             */
+            paper: number;
+            /** @description by position */
+            questions: components["schemas"]["SittingQuestion"][] | null;
+            /** @description the paper had been sat before */
+            resit: boolean;
+            /** @description the score and the debrief; null until submitted */
+            results: components["schemas"]["Results"];
+            /** Format: date-time */
+            started_at: string;
+            submitted: boolean;
+            /** @description submitted because time ran out, not by a press */
+            timed_out: boolean;
+            /** @description topic slug */
+            topic: string;
+            topic_name: string;
+        };
         StartQuizRequest: {
             /**
              * @description practice, or a skill check that measures you
@@ -801,6 +1232,10 @@ export interface components {
             questions: number;
             /** Format: int64 */
             topics: number;
+        };
+        SubmitRequest: {
+            /** @description true when the clock ran out */
+            auto?: boolean;
         };
         SubtopicView: {
             /** Format: int64 */
@@ -950,6 +1385,68 @@ export interface operations {
             };
         };
     };
+    "get-exam": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "write-paper": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Accepted"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "get-job": {
         parameters: {
             query?: never;
@@ -1064,6 +1561,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MistakeView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "start-sitting": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SittingStarted"];
                 };
             };
             /** @description Error */
@@ -1285,6 +1813,170 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Settings"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-sitting": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SittingView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "save-answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                position: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveAnswerRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedAnswer"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "request-debrief": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Accepted"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "start-drill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Started"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "submit-sitting": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmitRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SittingView"];
                 };
             };
             /** @description Error */
