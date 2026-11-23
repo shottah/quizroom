@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, message, unwrap, type S } from "../api/client";
-import { useChatAside, useSetChatPage } from "../chatContext";
+import { useChat, useChatAside, useSetChatPage } from "../chatContext";
 import { SittingResults } from "../components/SittingResults";
 import { InlineText, RichText } from "../components/RichText";
 import { letter } from "../hooks";
 import { saveQueue } from "../lib/saveQueue";
-import { clock, msLeft, reviewCounts, timeUp } from "../lib/exam";
+import { clock, msLeft, pendingDebrief, reviewCounts, timeUp } from "../lib/exam";
 import { chooseLabel, cleanStem } from "../lib/verdict";
 
 type Q = S["SittingQuestion"];
@@ -46,6 +46,7 @@ function ReviewGrid({
 
 function SittingScreen({ sitting, fetchedAt }: { sitting: S["SittingView"]; fetchedAt: number }) {
   const qc = useQueryClient();
+  const { trackJob } = useChat();
   const qs = sitting.questions ?? [];
   const [mine, setMine] = useState<Record<number, Mine>>(() =>
     Object.fromEntries(qs.map((q) => [q.position, { chosen: q.chosen ?? [], marked: q.marked }])),
@@ -69,7 +70,16 @@ function SittingScreen({ sitting, fetchedAt }: { sitting: S["SittingView"]; fetc
   const submit = useMutation({
     mutationFn: async (auto: boolean) =>
       unwrap(await api.POST("/api/sittings/{id}/submit", { params: { path: { id: sitting.id } }, body: { auto } })),
-    onSuccess: (view) => qc.setQueryData(["sitting", sitting.id], view),
+    onSuccess: (view, auto) => {
+      // A pressed Submit queues the debrief: the chat follows it as it does
+      // any press, with its request card, progress and toast.
+      const job = auto ? null : pendingDebrief(view);
+      if (job !== null) {
+        trackJob(job);
+        void qc.invalidateQueries({ queryKey: ["chat"] });
+      }
+      qc.setQueryData(["sitting", sitting.id], view);
+    },
     onError: (e, auto) => {
       if (e instanceof ApiError && e.status === 409) settle();
       // A failed automatic submit: once the server's save grace has passed it

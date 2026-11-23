@@ -68,6 +68,14 @@ export function sectionScore(name: string, right: number, counted: number): stri
   return `${name} · ${right} / ${counted}`;
 }
 
+/** The debrief job a submitted sitting's results show still to run or
+ * running, for the chat to follow; null when there's none. */
+export function pendingDebrief(view: { results: { debrief: { status: string; job_id: number | null } } | null }): number | null {
+  const d = view.results?.debrief;
+  if (!d || d.job_id === null || (d.status !== "queued" && d.status !== "running")) return null;
+  return d.job_id;
+}
+
 export function voidedText(n: number): string {
   return n > 0 ? `${n} voided` : "";
 }

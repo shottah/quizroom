@@ -4,6 +4,7 @@ import {
   drillLabel,
   guideLine,
   msLeft,
+  pendingDebrief,
   reviewCounts,
   rubricLine,
   rubricNote,
@@ -109,6 +110,21 @@ describe("reviewCounts", () => {
     expect(reviewCounts([q([]), q([1])])).toBe("1 unanswered");
     expect(reviewCounts([q([1], true)])).toBe("1 marked");
     expect(reviewCounts([q([1])])).toBe("All answered");
+  });
+});
+
+describe("pendingDebrief", () => {
+  const view = (status: string, job_id: number | null) => ({ results: { debrief: { status, job_id } } });
+  it("is the debrief job a submit queued, still to run or running", () => {
+    expect(pendingDebrief(view("queued", 7))).toBe(7);
+    expect(pendingDebrief(view("running", 7))).toBe(7);
+  });
+  it("is null with no debrief pending", () => {
+    expect(pendingDebrief(view("none", null))).toBeNull();
+    expect(pendingDebrief(view("done", 7))).toBeNull();
+    expect(pendingDebrief(view("failed", 7))).toBeNull();
+    expect(pendingDebrief(view("queued", null))).toBeNull();
+    expect(pendingDebrief({ results: null })).toBeNull();
   });
 });
 
