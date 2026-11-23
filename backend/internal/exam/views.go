@@ -240,10 +240,14 @@ func (s *Service) sittingView(ctx context.Context, id int64) (SittingView, error
 	if err != nil {
 		return SittingView{}, err
 	}
-	sc := score(e, byID, answers)
+	lookAlikes, err := s.St.SittingLookAlikes(ctx, id)
+	if err != nil {
+		return SittingView{}, err
+	}
+	sc := SittingScore(e, byID, answers)
 	v.Results = &Results{Right: sc.Right, Counted: sc.Counted, Percent: sc.Percent, Voided: sc.Voided, Sections: sc.Sections,
-		UsedSeconds: usedSeconds(sit), PassMark: e.PassMark, PassScale: e.PassScale, GuidePercent: GuidePercent(e.PassMark, e.PassScale),
-		Debrief: debriefState(job, sit.Debrief)}
+		UsedSeconds: UsedSeconds(sit), PassMark: e.PassMark, PassScale: e.PassScale, GuidePercent: GuidePercent(e.PassMark, e.PassScale),
+		Debrief: debriefState(job, sit.Debrief), LookAlikes: len(lookAlikes)}
 	return v, nil
 }
 
@@ -317,7 +321,7 @@ func (s *Service) paperView(ctx context.Context, e store.Exam, p store.Paper) (P
 			if err != nil {
 				return PaperView{}, err
 			}
-			sc := score(e, byID, answers)
+			sc := SittingScore(e, byID, answers)
 			b.Right, b.Counted, b.Percent = sc.Right, sc.Counted, sc.Percent
 		}
 		pv.Sittings = append(pv.Sittings, b)
@@ -364,10 +368,11 @@ func questionsByID(qs []store.Question) map[int64]store.Question {
 	return out
 }
 
-// score tallies a sitting's answers by exam e's sections. It reads each
-// question's status as it is now, so a question flagged since the sitting is
-// voided in every sitting of its paper. No score is stored.
-func score(e store.Exam, qs map[int64]store.Question, answers []store.SittingAnswer) Score {
+// SittingScore tallies a sitting's answers by exam e's sections; qs are the
+// paper's questions by ID. It reads each question's status as it is now, so a
+// question flagged since the sitting is voided in every sitting of its paper.
+// No score is stored.
+func SittingScore(e store.Exam, qs map[int64]store.Question, answers []store.SittingAnswer) Score {
 	names := make([]string, len(e.Sections))
 	index := map[int64]int{}
 	for i, sec := range e.Sections {
@@ -387,10 +392,10 @@ func score(e store.Exam, qs map[int64]store.Question, answers []store.SittingAns
 	return Tally(scored, names)
 }
 
-// usedSeconds is the time a submitted sitting used, at most its time limit: a
+// UsedSeconds is the time a submitted sitting used, at most its time limit: a
 // sitting submitted after its deadline, in the save grace or settled later,
 // used all of it.
-func usedSeconds(sit store.Sitting) int {
+func UsedSeconds(sit store.Sitting) int {
 	end := *sit.SubmittedAt
 	if end.After(sit.Deadline) {
 		end = sit.Deadline

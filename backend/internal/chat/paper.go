@@ -25,8 +25,8 @@ const (
 const msgPaperShort = "Claude couldn't finish %s paper %d: %s still needed %s after %d tries, so no paper was stored. Press Retry."
 
 // paperRules are the rules for writing an exam-style question. Paper calls
-// use them, and so do the debrief's look-alikes; what only a paper call may
-// do is in paperSystem.
+// use them, and so do the debrief's look-alikes (debriefSystem); what only a
+// paper call may do is in paperSystem.
 const paperRules = `## Writing rules
 - Scenario stems with the exam's qualifiers, such as "MOST cost-effective" or "LEAST operational overhead": a short situation and its requirements, then a question asking which option meets them best.
 - One best answer: only the correct option, or for Choose-N only the correct set, meets every requirement in the stem.
@@ -95,22 +95,28 @@ func writeStems(b *strings.Builder, stems []string, none string) {
 	}
 }
 
-// BuildPaperPrompt is the prompt for one paper-writing call.
-func BuildPaperPrompt(c PaperCall) string {
-	var b strings.Builder
-	e := c.Exam
+// writeExamIntro opens the prompt of every paper and debrief call: the exam,
+// its topic, what a paper holds, and the writing notes.
+func writeExamIntro(b *strings.Builder, e store.Exam, topic string) {
 	total := 0
 	for _, s := range e.Sections {
 		total += s.Questions
 	}
-	fmt.Fprintf(&b, "# Exam\n%s %q, in topic %s.\nA paper has %s", e.Code, e.Name, c.Topic.Slug, count(total, "question"))
+	fmt.Fprintf(b, "# Exam\n%s %q, in topic %s.\nA paper has %s", e.Code, e.Name, topic, count(total, "question"))
 	if e.Choose > 0 {
-		fmt.Fprintf(&b, ", %d of them Choose-N (multiple response)", e.Choose)
+		fmt.Fprintf(b, ", %d of them Choose-N (multiple response)", e.Choose)
 	}
-	fmt.Fprintf(&b, ", written at difficulty %d–%d.\n", e.DifficultyMin, e.DifficultyMax)
+	fmt.Fprintf(b, ", written at difficulty %d–%d.\n", e.DifficultyMin, e.DifficultyMax)
 	if notes := cut(e.Notes, format.MaxNotes); notes != "" {
-		fmt.Fprintf(&b, "Writing notes: %s\n", notes)
+		fmt.Fprintf(b, "Writing notes: %s\n", notes)
 	}
+}
+
+// BuildPaperPrompt is the prompt for one paper-writing call.
+func BuildPaperPrompt(c PaperCall) string {
+	var b strings.Builder
+	e := c.Exam
+	writeExamIntro(&b, e, c.Topic.Slug)
 	b.WriteString("\n## Sections\n")
 	for _, s := range e.Sections {
 		fmt.Fprintf(&b, "- %s: %s. Covers: %s\n", s.Name, count(s.Questions, "question"), cut(s.Covers, format.MaxCovers))

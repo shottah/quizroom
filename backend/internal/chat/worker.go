@@ -22,8 +22,8 @@ const (
 	FollowupNew    = "Write 15 more questions for %s, spread across difficulties 1–6, different from the ones you just wrote."
 )
 
-// Worker processes jobs one at a time: chat messages and button presses, and
-// exam papers.
+// Worker processes jobs one at a time: chat messages and button presses, exam
+// papers, and the debriefs of exam sittings.
 type Worker struct {
 	St     *store.Store
 	Runner *Client
@@ -129,8 +129,11 @@ func (w *Worker) ProcessOne(ctx context.Context) (bool, error) {
 	if err != nil || job == nil {
 		return false, err
 	}
-	if job.Request.Kind == store.JobPaper {
+	switch job.Request.Kind {
+	case store.JobPaper:
 		return true, w.paper(ctx, job)
+	case store.JobDebrief:
+		return true, w.debrief(ctx, job)
 	}
 	history, err := w.St.ChatHistoryBefore(ctx, job.ID, 10)
 	if err != nil {

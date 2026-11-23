@@ -11,7 +11,8 @@ type Status string
 
 const (
 	// Watching mistakes are on the list (Claude invented them for a wrong
-	// option) but aren't scheduled until the learner picks that option.
+	// option, or for a miss in an exam sitting) but aren't scheduled until a
+	// hit: the learner picks that option, or the sitting answer the miss was.
 	Watching Status = "watching"
 	Active   Status = "active"
 	Resolved Status = "resolved"
@@ -25,6 +26,7 @@ const (
 	Quiz Source = "quiz" // Claude invented it for a wrong option
 	Chat Source = "chat" // the learner described it in the chat
 	Mock Source = "mock" // the agent added it after a mock interview
+	Exam Source = "exam" // Claude's debrief of an exam sitting added it for a miss
 )
 
 // State is a mistake's place in its schedule. A zero DueAt means unscheduled.
@@ -37,10 +39,12 @@ type State struct {
 // Gaps are the waits after each clear, by stage.
 var Gaps = [4]time.Duration{24 * time.Hour, 72 * time.Hour, 168 * time.Hour, 504 * time.Hour}
 
-// Initial is a new mistake's state: watching when Claude invented it,
-// otherwise active and due straight away.
+// Initial is a new mistake's state: watching when Claude invented it, for a
+// wrong option or for a sitting's miss, otherwise active and due straight
+// away. A debrief's mistake is made active by the hit recorded against the
+// miss it explains, so undoing that hit (a flag) puts it back to watching.
 func Initial(src Source, at time.Time) State {
-	if src == Quiz {
+	if src == Quiz || src == Exam {
 		return State{Status: Watching}
 	}
 	return State{Status: Active, Stage: 0, DueAt: at}

@@ -29,11 +29,14 @@ var ErrTimeUp = errors.New("time's up: this sitting has ended")
 // ErrSubmitted is a change to a sitting that has been submitted.
 var ErrSubmitted = store.ErrSittingClosed
 
+// ErrNotSubmitted is a debrief asked for while the sitting is still open.
+var ErrNotSubmitted = errors.New("submit the sitting first")
+
 // paperCard is what the chat shows for a "Write paper N" press.
 const paperCard = "You asked Claude to write %s paper %d: %d questions in %s."
 
-// debriefCard is what the chat shows for a pressed Submit, which asks Claude
-// for the debrief.
+// debriefCard is what the chat shows for a press that asks Claude for a
+// sitting's debrief: Submit, "Get Claude's debrief" or its Retry.
 const debriefCard = "You asked Claude to debrief %s paper %d."
 
 // Question statuses: a paper's questions are held until a sitting misses
@@ -207,6 +210,42 @@ func (s *Service) Submit(ctx context.Context, id int64, auto bool) (SittingView,
 		return SittingView{}, err
 	}
 	return s.sittingView(ctx, id)
+}
+
+// RequestDebrief asks Claude for a submitted sitting's debrief: the "Get
+// Claude's debrief" press after a timeout, and Retry after a failed debrief.
+// The latest debrief job is returned while it's queued or running and once
+// it's done; with none, or a failed one, a new job is queued with a chat card.
+// It settles overdue sittings first, as a read does; a sitting still open
+// gives ErrNotSubmitted.
+func (s *Service) RequestDebrief(ctx context.Context, sittingID int64) (jobID int64, err error) {
+	if err := s.settle(ctx); err != nil {
+		return 0, err
+	}
+	sit, err := s.St.Sitting(ctx, sittingID)
+	if err != nil {
+		return 0, err
+	}
+	if sit.SubmittedAt == nil {
+		return 0, ErrNotSubmitted
+	}
+	job, err := s.St.LatestDebriefJob(ctx, sittingID)
+	if err != nil {
+		return 0, err
+	}
+	if job != nil && job.Status != "failed" {
+		return job.ID, nil
+	}
+	p, err := s.St.Paper(ctx, sit.PaperID)
+	if err != nil {
+		return 0, err
+	}
+	e, err := s.St.Exam(ctx, p.ExamID)
+	if err != nil {
+		return 0, err
+	}
+	return s.St.CreateChatJob(ctx, fmt.Sprintf(debriefCard, e.Code, p.Number), "request",
+		store.JobRequest{Kind: store.JobDebrief, SittingID: sittingID})
 }
 
 // settle submits every sitting still open SaveGrace after its deadline, as a

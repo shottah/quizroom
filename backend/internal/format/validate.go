@@ -53,7 +53,7 @@ type Known struct {
 
 // Dropped records something Claude sent that wasn't stored, and why.
 type Dropped struct {
-	What   string // "question: <stem>", "mistake: <belief>", "topic: <slug>" or "exam: <code>"
+	What   string // "question: <stem>", "mistake: <belief>", "topic: <slug>", "exam: <code>" or "dispute: question <n>"
 	Reason string
 }
 

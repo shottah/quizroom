@@ -1,0 +1,160 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"quizroom/internal/format"
+	"quizroom/internal/mistakes"
+	"quizroom/internal/rating"
+)
+
+// DebriefMistake is a new mistake from a sitting's debrief and the miss it
+// explains: that sitting answer, and its question's subtopic. Key is unique
+// across the whole debrief, so look-alikes from any of its calls can be
+// tagged with it.
+type DebriefMistake struct {
+	Key                  string
+	AnswerID, SubtopicID int64
+	Belief, Correction   string
+}
+
+// DebriefLookAlike is a checked look-alike question, the paper question it
+// mirrors, and that question's subtopic.
+type DebriefLookAlike struct {
+	MirrorsID, SubtopicID int64
+	Question              format.Question
+}
+
+// ApplyDebrief stores a submitted sitting's whole debrief in one transaction.
+// Each mistake is inserted with source exam; a belief already in the topic
+// (case-insensitive) is reused instead. Each gets a hit linked to the sitting
+// answer it explains, at the sitting's submitted_at, once per mistake and
+// answer, and is replayed, so a new one ends up active and an existing one
+// keeps its events in time order. The look-alikes are inserted active in the
+// topic, with mirrors_id and job_id, their tags resolved as in ApplyReply
+// against m<id> and the mistakes' keys; one whose stem is already stored is
+// dropped as a duplicate. Last, the debrief text and the disputes are written
+// on the sitting. at is when the mistakes and look-alikes are created.
+func (s *Store) ApplyDebrief(ctx context.Context, sittingID, jobID int64, text string, ms []DebriefMistake, las []DebriefLookAlike,
+	disputes []Dispute, at time.Time) (added []Question, dropped []format.Dropped, err error) {
+	if disputes == nil {
+		disputes = []Dispute{}
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		added, dropped = nil, nil
+		var submitted *time.Time
+		var topicID int64
+		if err := tx.QueryRow(ctx, `SELECT s.submitted_at, e.topic_id FROM sittings s
+			JOIN papers p ON p.id = s.paper_id JOIN exams e ON e.id = p.exam_id
+			WHERE s.id = $1 FOR UPDATE OF s`, sittingID).Scan(&submitted, &topicID); err != nil {
+			return notFound(err)
+		}
+		if submitted == nil {
+			return fmt.Errorf("sitting %d hasn't been submitted, so it can't be debriefed", sittingID)
+		}
+
+		newIDs := map[string]int64{}
+		for _, m := range ms {
+			id, err := examMistake(ctx, tx, topicID, m, at)
+			if err != nil {
+				return err
+			}
+			newIDs[m.Key] = id
+			var hit bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mistake_events
+				WHERE mistake_id = $1 AND sitting_answer_id = $2 AND kind = $3)`, id, m.AnswerID, string(mistakes.HitEvent)).Scan(&hit); err != nil {
+				return err
+			}
+			if hit {
+				continue // this miss already counted against the mistake
+			}
+			if err := addSittingEvent(ctx, tx, id, m.AnswerID, mistakes.HitEvent, *submitted); err != nil {
+				return err
+			}
+			if err := replayMistake(ctx, tx, id); err != nil {
+				return err
+			}
+		}
+
+		var job *int64
+		if jobID != 0 {
+			job = &jobID
+		}
+		for _, la := range las {
+			q := la.Question
+			opts, tags := resolveTags(q.Options, newIDs)
+			row := tx.QueryRow(ctx, `INSERT INTO questions (topic_id, subtopic_id, kind, stem, stem_key, code, code_lang, difficulty, b,
+					options, mistake_ids, job_id, created_at, mirrors_id)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+				ON CONFLICT (topic_id, stem_key) DO NOTHING RETURNING `+questionCols,
+				topicID, la.SubtopicID, string(q.Kind), q.Stem, format.StemKey(q.Stem), q.Code, q.CodeLang, q.Difficulty,
+				rating.BFromDifficulty(q.Difficulty), opts, tags, job, at, la.MirrorsID)
+			stored, err := scanQuestion(row)
+			if errors.Is(err, pgx.ErrNoRows) {
+				dropped = append(dropped, format.Dropped{What: "question: " + head(q.Stem, 60), Reason: format.ReasonDuplicate})
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			added = append(added, stored)
+		}
+		// Look-alikes are active, so they can serve their mistakes' slots.
+		var tagged []int64
+		for _, q := range added {
+			tagged = append(tagged, q.MistakeIDs...)
+		}
+		if len(tagged) > 0 {
+			if _, err := tx.Exec(ctx, `UPDATE mistakes SET needs_questions = false WHERE id = ANY($1)`, tagged); err != nil {
+				return err
+			}
+		}
+
+		_, err := tx.Exec(ctx, `UPDATE sittings SET debrief = $2, disputes = $3 WHERE id = $1`, sittingID, text, disputes)
+		return err
+	})
+	return added, dropped, err
+}
+
+// examMistake inserts a debrief's mistake as a new exam mistake in the topic,
+// watching until its hit, or returns the ID of the topic's mistake with the
+// same belief.
+func examMistake(ctx context.Context, tx pgx.Tx, topicID int64, m DebriefMistake, at time.Time) (int64, error) {
+	st := mistakes.Initial(mistakes.Exam, at)
+	var id int64
+	err := tx.QueryRow(ctx, `INSERT INTO mistakes (topic_id, subtopic_id, belief, correction, source, status, stage, due_at, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (topic_id, lower(belief)) DO NOTHING RETURNING id`,
+		topicID, m.SubtopicID, m.Belief, m.Correction, string(mistakes.Exam), string(st.Status), st.Stage, dueOf(st), at).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = tx.QueryRow(ctx, `SELECT id FROM mistakes WHERE topic_id = $1 AND lower(belief) = lower($2) FOR UPDATE`, topicID, m.Belief).Scan(&id)
+	}
+	return id, err
+}
+
+// SittingLookAlikes are the active look-alikes that the sitting's debrief
+// jobs wrote, in the order of the questions they mirror in the sitting.
+func (s *Store) SittingLookAlikes(ctx context.Context, sittingID int64) ([]Question, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+questionCols+` FROM questions
+		WHERE status = 'active' AND mirrors_id IS NOT NULL
+		  AND job_id IN (SELECT id FROM jobs WHERE request->>'kind' = $2 AND (request->>'sitting_id')::bigint = $1)
+		ORDER BY (SELECT a.position FROM sitting_answers a WHERE a.sitting_id = $1 AND a.question_id = questions.mirrors_id), id`,
+		sittingID, JobDebrief)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Question{}
+	for rows.Next() {
+		q, err := scanQuestion(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, q)
+	}
+	return out, rows.Err()
+}

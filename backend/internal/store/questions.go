@@ -175,9 +175,9 @@ func head(s string, n int) string {
 }
 
 // resolveTags turns Claude's options into stored ones: an option tagged m<id>
-// carries that mistake's ID, and one tagged with a new mistake's key the ID
-// newIDs gives the key. tags are the question's distinct mistake IDs, in
-// option order.
+// carries that mistake's ID, and one tagged with a new mistake's key (n1 in a
+// chat reply, c2:n1 in a debrief) the ID newIDs gives the key. tags are the
+// question's distinct mistake IDs, in option order.
 func resolveTags(options []format.Option, newIDs map[string]int64) (opts []Option, tags []int64) {
 	opts = make([]Option, len(options))
 	tags = []int64{}
@@ -187,7 +187,7 @@ func resolveTags(options []format.Option, newIDs map[string]int64) (opts []Optio
 		switch {
 		case strings.HasPrefix(o.Mistake, "m"):
 			mid, _ = strconv.ParseInt(o.Mistake[1:], 10, 64)
-		case strings.HasPrefix(o.Mistake, "n"):
+		case o.Mistake != "":
 			mid = newIDs[o.Mistake]
 		}
 		opts[i] = Option{Text: o.Text, Correct: o.Correct, Explanation: o.Explanation, MistakeID: mid}

@@ -19,6 +19,19 @@ func TestInitial(t *testing.T) {
 	}
 }
 
+// A debrief's mistake starts as watching, like a trap Claude wrote, so the hit
+// recorded against the miss it explains is what makes it active, and undoing
+// that hit puts it back.
+func TestExamMistakeStartsWatching(t *testing.T) {
+	if got := Initial(Exam, t0); got != (State{Status: Watching}) {
+		t.Fatalf("Initial(exam) = %+v, want watching", got)
+	}
+	at := t0.Add(time.Minute)
+	if got := Replay(Initial(Exam, t0), []Event{{HitEvent, at}}); got != (State{Status: Active, Stage: 0, DueAt: at}) {
+		t.Fatalf("a hit after Initial(exam) = %+v, want active and due at %v", got, at)
+	}
+}
+
 // Hit takes no prior state: from watching, resolved or any active stage, a hit
 // always restarts the schedule at stage 0, due immediately.
 func TestHitResetsFromAnyState(t *testing.T) {

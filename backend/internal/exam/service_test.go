@@ -812,3 +812,90 @@ func TestExamViewShowsPapersAndOpenSitting(t *testing.T) {
 		t.Fatalf("a new sitting after voiding question 1: %+v", next.Questions)
 	}
 }
+
+// "Get Claude's debrief" and Retry ask for a submitted sitting's debrief: a
+// new job when none is pending or done, otherwise the one there is.
+func TestRequestDebriefForTimedOut(t *testing.T) {
+	f := sitUp(t, 1)
+	id := f.start(t, 1)
+	_, err := f.svc.RequestDebrief(ctx, id)
+	if !errors.Is(err, exam.ErrNotSubmitted) || err.Error() != "submit the sitting first" {
+		t.Fatalf("an open sitting: %v, want ErrNotSubmitted", err)
+	}
+	if h, _ := f.st.ChatHistory(ctx, 10); len(h) != 0 {
+		t.Fatalf("chat %+v", h)
+	}
+
+	// Time ran out, so the submit queued no debrief.
+	f.clock.t = t0.Add(10 * time.Minute)
+	if v, err := f.svc.Submit(ctx, id, true); err != nil || !v.TimedOut || v.Results.Debrief.Status != "none" {
+		t.Fatalf("%+v %v", v, err)
+	}
+	job, err := f.svc.RequestDebrief(ctx, id)
+	if err != nil || job == 0 {
+		t.Fatalf("job %d, %v", job, err)
+	}
+	if j, _ := f.st.Job(ctx, job); j.Status != "queued" || j.Request.Kind != store.JobDebrief || j.Request.SittingID != id {
+		t.Fatalf("job %+v", j)
+	}
+	h, _ := f.st.ChatHistory(ctx, 10)
+	if len(h) != 1 || h[0].Role != "user" || h[0].Kind != "request" || h[0].Text != "You asked Claude to debrief EX-100 paper 1." ||
+		h[0].JobID == nil || *h[0].JobID != job {
+		t.Fatalf("chat %+v", h)
+	}
+	if d := f.view(t, id).Results.Debrief; d.Status != "queued" || d.JobID == nil || *d.JobID != job {
+		t.Fatalf("debrief %+v", d)
+	}
+
+	// A second press while it's queued or running, or once it's done, is the
+	// same job.
+	press := func(want int64) {
+		t.Helper()
+		if again, err := f.svc.RequestDebrief(ctx, id); err != nil || again != want {
+			t.Fatalf("pressed again: job %d, %v; want %d", again, err, want)
+		}
+	}
+	press(job)
+	if j, _ := f.st.ClaimJob(ctx); j == nil || j.ID != job {
+		t.Fatalf("claimed %+v", j)
+	}
+	press(job)
+	if err := f.st.FailJob(ctx, job, "Claude stopped before finishing."); err != nil {
+		t.Fatal(err)
+	}
+	retry, err := f.svc.RequestDebrief(ctx, id)
+	if err != nil || retry == job {
+		t.Fatalf("Retry after a failure: job %d, %v; want a new one", retry, err)
+	}
+	if h, _ := f.st.ChatHistory(ctx, 1); h[0].Text != "You asked Claude to debrief EX-100 paper 1." || h[0].JobID == nil || *h[0].JobID != retry {
+		t.Fatalf("chat %+v", h)
+	}
+	if j, _ := f.st.ClaimJob(ctx); j == nil || j.ID != retry {
+		t.Fatalf("claimed %+v", j)
+	}
+	if err := f.st.FinishJob(ctx, retry, store.JobResult{}, "Your debrief is ready."); err != nil {
+		t.Fatal(err)
+	}
+	press(retry)
+	if h, _ := f.st.ChatHistory(ctx, 10); len(h) != 4 {
+		t.Fatalf("%d chat messages, want the 2 cards, the failure and the result", len(h))
+	}
+
+	// A sitting abandoned past its deadline is settled by the press, as by a
+	// read, and its debrief queued.
+	abandoned := f.start(t, 1)
+	f.clock.t = f.view(t, abandoned).Deadline.Add(time.Hour)
+	queued, err := f.svc.RequestDebrief(ctx, abandoned)
+	if err != nil || queued == 0 || queued == retry {
+		t.Fatalf("job %d, %v", queued, err)
+	}
+	if s, _ := f.st.Sitting(ctx, abandoned); s.SubmittedAt == nil || !s.TimedOut {
+		t.Fatalf("the press didn't settle the overdue sitting: %+v", s)
+	}
+	if j, _ := f.st.LatestDebriefJob(ctx, abandoned); j == nil || j.ID != queued {
+		t.Fatalf("latest debrief job %+v, want %d", j, queued)
+	}
+	if _, err := f.svc.RequestDebrief(ctx, 999999); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("an unknown sitting: %v", err)
+	}
+}
