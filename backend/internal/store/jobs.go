@@ -46,9 +46,11 @@ func createJob(ctx context.Context, tx pgx.Tx, display, kind string, req JobRequ
 
 // RetryJob queues a failed job's request again as a new job, with a
 // "Retrying: …" card in the chat. A second press while that retry is still
-// pending returns it instead of queueing another, and an exam has one paper
-// job at a time: retrying a paper job while that exam's paper is being
-// written returns the job writing it.
+// pending returns it instead of queueing another. An exam has one paper job
+// at a time: retrying a paper job while that exam's paper is being written
+// returns the job writing it. A sitting has one debrief: retrying a debrief
+// job while the sitting's latest debrief job is queued, running or done
+// returns that job.
 func (s *Store) RetryJob(ctx context.Context, id int64) (newID int64, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var status string
@@ -66,6 +68,16 @@ func (s *Store) RetryJob(ctx context.Context, id int64) (newID int64, err error)
 			}
 			if pending != nil {
 				newID = *pending
+				return nil
+			}
+		}
+		if req.Kind == JobDebrief {
+			latest, err := latestDebriefJob(ctx, tx, req.SittingID)
+			if err != nil {
+				return err
+			}
+			if latest != nil && latest.Status != "failed" {
+				newID = latest.ID
 				return nil
 			}
 		}

@@ -31,6 +31,9 @@ type DebriefLookAlike struct {
 }
 
 // ApplyDebrief stores a submitted sitting's whole debrief in one transaction.
+// First it locks the misses' questions against a flag: a look-alike or
+// mistake whose miss is flagged by then is dropped, so neither it nor its hit
+// is stored, and a flag that comes after finds the look-alikes stored here.
 // Each mistake is inserted with source exam; a belief already in the topic
 // (case-insensitive) is reused instead. Each gets a hit linked to the sitting
 // answer it explains, at the sitting's submitted_at, once per mistake and
@@ -38,8 +41,9 @@ type DebriefLookAlike struct {
 // keeps its events in time order. The look-alikes are inserted active in the
 // topic, with mirrors_id and job_id, their tags resolved as in ApplyReply
 // against m<id> and the mistakes' keys; one whose stem is already stored is
-// dropped as a duplicate. Last, the debrief text and the disputes are written
-// on the sitting. at is when the mistakes and look-alikes are created.
+// dropped as a duplicate. Last, the debrief text and the disputes, all of
+// them, are written on the sitting. at is when the mistakes and look-alikes
+// are created.
 func (s *Store) ApplyDebrief(ctx context.Context, sittingID, jobID int64, text string, ms []DebriefMistake, las []DebriefLookAlike,
 	disputes []Dispute, at time.Time) (added []Question, dropped []format.Dropped, err error) {
 	if disputes == nil {
@@ -57,9 +61,17 @@ func (s *Store) ApplyDebrief(ctx context.Context, sittingID, jobID int64, text s
 		if submitted == nil {
 			return fmt.Errorf("sitting %d hasn't been submitted, so it can't be debriefed", sittingID)
 		}
+		flaggedAnswer, flaggedQuestion, err := lockMisses(ctx, tx, sittingID, ms, las)
+		if err != nil {
+			return err
+		}
 
 		newIDs := map[string]int64{}
 		for _, m := range ms {
+			if flaggedAnswer[m.AnswerID] {
+				dropped = append(dropped, format.Dropped{What: "mistake: " + head(m.Belief, 60), Reason: format.ReasonVoided})
+				continue
+			}
 			id, err := examMistake(ctx, tx, topicID, m, at)
 			if err != nil {
 				return err
@@ -87,6 +99,10 @@ func (s *Store) ApplyDebrief(ctx context.Context, sittingID, jobID int64, text s
 		}
 		for _, la := range las {
 			q := la.Question
+			if flaggedQuestion[la.MirrorsID] {
+				dropped = append(dropped, format.Dropped{What: "question: " + head(q.Stem, 60), Reason: format.ReasonVoided})
+				continue
+			}
 			opts, tags := resolveTags(q.Options, newIDs)
 			row := tx.QueryRow(ctx, `INSERT INTO questions (topic_id, subtopic_id, kind, stem, stem_key, code, code_lang, difficulty, b,
 					options, mistake_ids, job_id, created_at, mirrors_id)
@@ -115,7 +131,7 @@ func (s *Store) ApplyDebrief(ctx context.Context, sittingID, jobID int64, text s
 			}
 		}
 
-		_, err := tx.Exec(ctx, `UPDATE sittings SET debrief = $2, disputes = $3 WHERE id = $1`, sittingID, text, disputes)
+		_, err = tx.Exec(ctx, `UPDATE sittings SET debrief = $2, disputes = $3 WHERE id = $1`, sittingID, text, disputes)
 		return err
 	})
 	return added, dropped, err
@@ -134,6 +150,37 @@ func examMistake(ctx context.Context, tx pgx.Tx, topicID int64, m DebriefMistake
 		err = tx.QueryRow(ctx, `SELECT id FROM mistakes WHERE topic_id = $1 AND lower(belief) = lower($2) FOR UPDATE`, topicID, m.Belief).Scan(&id)
 	}
 	return id, err
+}
+
+// lockMisses locks the questions of the misses that ms and las are for, FOR
+// SHARE and in ID order as a submit locks them, so a flag of one of them
+// waits for this transaction, or this one for the flag. It returns which are
+// flagged, by sitting answer and by question.
+func lockMisses(ctx context.Context, tx pgx.Tx, sittingID int64, ms []DebriefMistake, las []DebriefLookAlike) (byAnswer, byQuestion map[int64]bool, err error) {
+	answers := make([]int64, 0, len(ms))
+	for _, m := range ms {
+		answers = append(answers, m.AnswerID)
+	}
+	questions := make([]int64, 0, len(las))
+	for _, la := range las {
+		questions = append(questions, la.MirrorsID)
+	}
+	rows, err := tx.Query(ctx, `SELECT a.id, q.id, q.status = 'flagged' FROM sitting_answers a JOIN questions q ON q.id = a.question_id
+		WHERE a.sitting_id = $1 AND (a.id = ANY($2) OR q.id = ANY($3)) ORDER BY q.id FOR SHARE OF q`, sittingID, answers, questions)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	byAnswer, byQuestion = map[int64]bool{}, map[int64]bool{}
+	for rows.Next() {
+		var answerID, questionID int64
+		var flagged bool
+		if err := rows.Scan(&answerID, &questionID, &flagged); err != nil {
+			return nil, nil, err
+		}
+		byAnswer[answerID], byQuestion[questionID] = flagged, flagged
+	}
+	return byAnswer, byQuestion, rows.Err()
 }
 
 // SittingLookAlikes are the active look-alikes that the sitting's debrief

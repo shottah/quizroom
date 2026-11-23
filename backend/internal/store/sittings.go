@@ -342,7 +342,11 @@ func addSittingEvent(ctx context.Context, q querier, mistakeID, sittingAnswerID 
 
 // LatestDebriefJob is the newest debrief job for the sitting, or nil.
 func (s *Store) LatestDebriefJob(ctx context.Context, sittingID int64) (*Job, error) {
-	j, err := scanJob(s.pool.QueryRow(ctx, `SELECT `+jobCols+` FROM jobs WHERE request->>'kind' = $1
+	return latestDebriefJob(ctx, s.pool, sittingID)
+}
+
+func latestDebriefJob(ctx context.Context, q querier, sittingID int64) (*Job, error) {
+	j, err := scanJob(q.QueryRow(ctx, `SELECT `+jobCols+` FROM jobs WHERE request->>'kind' = $1
 		AND (request->>'sitting_id')::bigint = $2 ORDER BY id DESC LIMIT 1`, JobDebrief, sittingID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

@@ -14,12 +14,15 @@ const (
 	MaxDispute = 600
 )
 
-// Reasons something in a debrief reply is dropped.
+// Reasons something in a debrief reply is dropped. ReasonVoided is the
+// store's: the miss was flagged as wrong while Claude was writing.
 const (
 	ReasonNotMissed       = "not a question the learner missed"
 	ReasonSecondLookAlike = "a second look-alike for the same question"
 	ReasonLookAlikeShape  = "a look-alike needs the same subtopic and kind as the question it mirrors"
 	ReasonNoQuestion      = "no such question in the paper"
+	ReasonSecondMistake   = "a second mistake for the same question"
+	ReasonVoided          = "the missed question was flagged as wrong"
 )
 
 // DebriefReply is what Claude returns for one call of a sitting's debrief.
@@ -74,11 +77,15 @@ type Miss struct {
 
 // DebriefAsk is what one debrief call asked for: look-alikes of Misses, out of
 // a sitting of Paper questions. Only the First call writes the debrief and
-// the disputes.
+// the disputes. Explained holds the new mistakes the debrief's earlier calls
+// kept: the position of the miss each explains → its merged key, such as
+// c1:n1. A look-alike may be tagged with those keys, and no second mistake
+// may name those misses.
 type DebriefAsk struct {
-	Misses []Miss
-	Paper  int
-	First  bool
+	Misses    []Miss
+	Paper     int
+	First     bool
+	Explained map[int]string
 }
 
 // CleanDebrief is a debrief reply after the checks: only what may be stored.
@@ -91,9 +98,12 @@ type CleanDebrief struct {
 }
 
 // ValidateDebrief checks one debrief call's reply against what it asked for.
-// A later call's debrief and disputes are ignored. A miss keeps the first
-// look-alike that passes the checks, so one that fails doesn't use it up.
-// It never modifies r or k.
+// A later call's debrief and disputes are ignored. A miss gets one new
+// mistake in the whole debrief and one look-alike: an earlier call's mistake,
+// or else the first of each that passes the checks, so one that fails doesn't
+// use the miss up. A tag survives as a listed m<id>, the key of a mistake kept
+// from this reply, or an earlier call's merged key. It never modifies r, ask
+// or k.
 func ValidateDebrief(r DebriefReply, ask DebriefAsk, k Known) CleanDebrief {
 	var c CleanDebrief
 	misses := make(map[int]Miss, len(ask.Misses))
@@ -114,19 +124,28 @@ func ValidateDebrief(r DebriefReply, ask DebriefAsk, k Known) CleanDebrief {
 		}
 	}
 
+	explained, earlier := map[int]bool{}, map[string]bool{}
+	for p, key := range ask.Explained {
+		explained[p], earlier[key] = true, true
+	}
 	keys := map[string]bool{}
 	for _, m := range r.NewMistakes {
-		what := "mistake: " + head(m.Belief, 60)
-		if _, ok := misses[m.Question]; !ok {
-			c.Dropped = append(c.Dropped, Dropped{what, ReasonNotMissed})
+		_, missed := misses[m.Question]
+		var reason string
+		switch {
+		case !missed:
+			reason = ReasonNotMissed
+		case explained[m.Question]:
+			reason = ReasonSecondMistake
+		case !keyRe.MatchString(m.Key) || keys[m.Key] || blank(m.Belief) || blank(m.Correction) ||
+			tooLong(m.Belief, MaxMistake) || tooLong(m.Correction, MaxMistake):
+			reason = ReasonFormat
+		}
+		if reason != "" {
+			c.Dropped = append(c.Dropped, Dropped{"mistake: " + head(m.Belief, 60), reason})
 			continue
 		}
-		if !keyRe.MatchString(m.Key) || keys[m.Key] || blank(m.Belief) || blank(m.Correction) ||
-			tooLong(m.Belief, MaxMistake) || tooLong(m.Correction, MaxMistake) {
-			c.Dropped = append(c.Dropped, Dropped{what, ReasonFormat})
-			continue
-		}
-		keys[m.Key] = true
+		explained[m.Question], keys[m.Key] = true, true
 		c.Mistakes = append(c.Mistakes, m)
 	}
 
@@ -162,7 +181,7 @@ func ValidateDebrief(r DebriefReply, ask DebriefAsk, k Known) CleanDebrief {
 			case o.Correct:
 				q.Options[i].Mistake = ""
 			case strings.HasPrefix(o.Mistake, "m") && k.Mistakes[o.Mistake]:
-			case keys[o.Mistake]:
+			case keys[o.Mistake], earlier[o.Mistake]:
 			default:
 				q.Options[i].Mistake = ""
 			}

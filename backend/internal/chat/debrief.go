@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +11,7 @@ import (
 
 	"quizroom/internal/exam"
 	"quizroom/internal/format"
+	"quizroom/internal/mistakes"
 	"quizroom/internal/store"
 )
 
@@ -36,8 +36,9 @@ const debriefSystem = `You debrief one learner's sitting of a practice exam pape
 - debrief is what the learner reads on the sitting's results page. It covers, in this order: the patterns behind the misses (for example, picking the most secure answer when the question asked for the least operational overhead), the weakest sections and subtopics, and what to study next. Keep it plain and short, in paragraphs, with markdown code spans and **bold** where they help. Refer to questions by their number. Never write skill or difficulty numbers, or mistake IDs such as m12.
 - The answer key decides what is right. If you think a key is wrong, add a dispute with the question number and why; never tell the learner they were right.
 - new_mistakes: one new mistake per miss that a misconception explains, skipping any already listed (tag with its ID instead). Each has a key n1, n2 and so on, the number of the question it explains, the wrong belief and the correct understanding. A miss that a slip explains needs no mistake.
+- The listed mistakes include the ones this debrief added in earlier calls, keyed like c1:n1, each with the question it explains. That question gets no second mistake: tag with its key.
 - look_alikes: exactly one look-alike for each question number asked for: the same subtopic and kind, a new scenario on the same idea. mirrors is that question's number, and the look-alike uses the exam's topic slug.
-- Tag a look-alike's wrong options with the mistake the miss revealed: a listed ID such as m12, or the key of a mistake in new_mistakes. Leave mistake empty when none fits; a correct option never has one.
+- Tag a look-alike's wrong options with the mistake the miss revealed: a listed ID such as m12 or c1:n1, or the key of a mistake in new_mistakes. Leave mistake empty when none fits; a correct option never has one.
 - When "This call" says "Leave debrief and disputes empty", return an empty debrief and no disputes.
 
 ` + paperRules
@@ -55,9 +56,10 @@ type DebriefItem struct {
 }
 
 // DebriefCall is what one debrief call is told: the rubric, the sitting and
-// its score, its questions, the topic's subtopics and mistakes, and which
-// misses this call writes look-alikes for. Only the First call writes the
-// debrief and the disputes.
+// its score, its questions, the topic's subtopics and mistakes, the new
+// mistakes the debrief's earlier calls kept, and which misses this call
+// writes look-alikes for. Only the First call writes the debrief and the
+// disputes.
 type DebriefCall struct {
 	Exam        store.Exam
 	Topic       store.Topic
@@ -68,7 +70,8 @@ type DebriefCall struct {
 	UsedSeconds int
 	Subtopics   []store.Subtopic
 	Mistakes    []MistakeContext
-	Ask         []int // the positions of the misses this call writes look-alikes for
+	Added       []format.ExamMistake // keyed as merged, such as c1:n1
+	Ask         []int                // the positions of the misses this call writes look-alikes for
 	First       bool
 }
 
@@ -164,11 +167,18 @@ func BuildDebriefPrompt(c DebriefCall) string {
 		fmt.Fprintf(&b, "- %s: %s\n", s.Slug, s.Name)
 	}
 	b.WriteString("\n# Mistakes\n")
-	if len(c.Mistakes) == 0 {
+	if len(c.Mistakes) == 0 && len(c.Added) == 0 {
 		b.WriteString("None yet.\n")
 	}
 	for _, m := range c.Mistakes {
 		fmt.Fprintf(&b, "- %s [%s] %s: %s\n", m.Ref, m.Subtopic, m.Status, m.Belief)
+	}
+	subtopicAt := map[int]string{}
+	for _, it := range c.Items {
+		subtopicAt[it.Answer.Position] = it.Subtopic
+	}
+	for _, m := range c.Added {
+		fmt.Fprintf(&b, "- %s [%s] new in this debrief, for question %d: %s\n", m.Key, subtopicAt[m.Question], m.Question, m.Belief)
 	}
 
 	b.WriteString("\n# Missed and marked questions\n")
@@ -215,12 +225,23 @@ func BuildDebriefPrompt(c DebriefCall) string {
 
 // debriefPlan is what every call of a debrief job shares.
 type debriefPlan struct {
-	call    DebriefCall
-	known   format.Known                // what look-alikes are checked against
-	answers map[int]store.SittingAnswer // every answer of the sitting, by position
-	items   map[int]DebriefItem         // the questions that count, by position
-	misses  []format.Miss               // in position order
-	beliefs map[string]bool             // the topic's mistakes' beliefs, lowercased
+	call         DebriefCall
+	known        format.Known                // what look-alikes are checked against
+	answers      map[int]store.SittingAnswer // every answer of the sitting, by position
+	items        map[int]DebriefItem         // the questions that count, by position
+	misses       []format.Miss               // in position order
+	examMistakes int                         // the topic's exam mistakes when the job started
+}
+
+// examMistakes counts the mistakes that debriefs added.
+func examMistakes(ms []store.Mistake) int {
+	n := 0
+	for _, m := range ms {
+		if m.Source == string(mistakes.Exam) {
+			n++
+		}
+	}
+	return n
 }
 
 // debriefStart loads a submitted sitting with its answers and questions, the
@@ -228,7 +249,7 @@ type debriefPlan struct {
 // checked against. The misses are the wrong answers, unanswered ones
 // included, to questions not voided.
 func (w *Worker) debriefStart(ctx context.Context, sittingID int64) (debriefPlan, error) {
-	d := debriefPlan{answers: map[int]store.SittingAnswer{}, items: map[int]DebriefItem{}, beliefs: map[string]bool{}}
+	d := debriefPlan{answers: map[int]store.SittingAnswer{}, items: map[int]DebriefItem{}}
 	c := &d.call
 	var err error
 	if c.Sitting, err = w.St.Sitting(ctx, sittingID); err != nil {
@@ -266,6 +287,7 @@ func (w *Worker) debriefStart(ctx context.Context, sittingID int64) (debriefPlan
 		return d, err
 	}
 	c.Mistakes = mistakeContexts(c.Topic.Slug, c.Subtopics, ms, time.Now().UTC())
+	d.examMistakes = examMistakes(ms)
 
 	answers, err := w.St.SittingAnswers(ctx, sittingID)
 	if err != nil {
@@ -316,7 +338,6 @@ func (w *Worker) debriefStart(ctx context.Context, sittingID int64) (debriefPlan
 	d.known.Mistakes = map[string]bool{}
 	for _, m := range ms {
 		d.known.Mistakes[fmt.Sprintf("m%d", m.ID)] = true
-		d.beliefs[strings.ToLower(m.Belief)] = true
 	}
 	return d, nil
 }
@@ -327,20 +348,6 @@ func (d *debriefPlan) written(q format.Question) {
 		d.known.StemKeys[q.Topic] = map[string]bool{}
 	}
 	d.known.StemKeys[q.Topic][format.StemKey(q.Stem)] = true
-}
-
-// newMistakes is how many of the mistakes are new to the topic's list:
-// ApplyDebrief reuses a belief that's already on it, case-insensitively.
-func (d *debriefPlan) newMistakes(ms []store.DebriefMistake) int {
-	seen := maps.Clone(d.beliefs)
-	n := 0
-	for _, m := range ms {
-		if b := strings.ToLower(m.Belief); !seen[b] {
-			seen[b] = true
-			n++
-		}
-	}
-	return n
 }
 
 // chunks splits positions into calls of at most n. There's always at least
@@ -360,9 +367,11 @@ func chunks(positions []int, n int) [][]int {
 // the misses still without a look-alike (a reply that doesn't match the
 // format counts as one), and the first call's tries ask again for the debrief
 // while it is blank. A debrief still blank fails the job; a miss still
-// without a look-alike is left without one. Everything is stored in one
-// transaction at the end. Any other runner or Claude error fails the job, and
-// a busy runner requeues it to start again; either way nothing is stored.
+// without a look-alike is left without one. A miss gets one new mistake in
+// the whole debrief: later calls see the earlier ones' and may tag with them.
+// Everything is stored in one transaction at the end. Any other runner or
+// Claude error fails the job, and a busy runner requeues it to start again;
+// either way nothing is stored.
 func (w *Worker) debrief(ctx context.Context, job *store.Job) error {
 	fail := func(err error) error { return w.St.FailJob(ctx, job.ID, userMessage(err)) }
 	d, err := w.debriefStart(ctx, job.Request.SittingID)
@@ -380,12 +389,13 @@ func (w *Worker) debrief(ctx context.Context, job *store.Job) error {
 		missAt[m.Position], positions[i] = m, m.Position
 	}
 	var (
-		text     string
-		disputes []store.Dispute
-		ms       []store.DebriefMistake
-		las      []store.DebriefLookAlike
-		cost     float64
-		calls    int
+		text      string
+		disputes  []store.Dispute
+		ms        []store.DebriefMistake
+		las       []store.DebriefLookAlike
+		explained = map[int]string{} // a miss's position → the merged key of its new mistake
+		cost      float64
+		calls     int
 	)
 	for i, chunk := range chunks(positions, LookAlikesPerCall) {
 		pending, needText := chunk, i == 0
@@ -408,7 +418,7 @@ func (w *Worker) debrief(ctx context.Context, job *store.Job) error {
 			if err != nil {
 				return fail(err)
 			}
-			ask := format.DebriefAsk{Paper: len(d.answers), First: c.First}
+			ask := format.DebriefAsk{Paper: len(d.answers), First: c.First, Explained: explained}
 			for _, p := range pending {
 				ask.Misses = append(ask.Misses, missAt[p])
 			}
@@ -419,11 +429,15 @@ func (w *Worker) debrief(ctx context.Context, job *store.Job) error {
 					disputes = append(disputes, store.Dispute{Position: dr.Question, QuestionID: d.answers[dr.Question].QuestionID, Reason: dr.Reason})
 				}
 			}
-			// Every call numbers its keys from n1, so they're renamed per call.
+			// Every call numbers its keys from n1, so they're renamed per call,
+			// and later calls list and may tag with them under that name.
 			prefix := fmt.Sprintf("c%d:", calls)
 			for _, m := range clean.Mistakes {
 				it := d.items[m.Question]
-				ms = append(ms, store.DebriefMistake{Key: prefix + m.Key, AnswerID: it.Answer.ID, SubtopicID: it.Question.SubtopicID,
+				m.Key = prefix + m.Key
+				explained[m.Question] = m.Key
+				c.Added = append(c.Added, m)
+				ms = append(ms, store.DebriefMistake{Key: m.Key, AnswerID: it.Answer.ID, SubtopicID: it.Question.SubtopicID,
 					Belief: m.Belief, Correction: m.Correction})
 			}
 			mirrored := map[int]bool{}
@@ -451,8 +465,16 @@ func (w *Worker) debrief(ctx context.Context, job *store.Job) error {
 		return fail(err)
 	}
 	reply := fmt.Sprintf("Your %s paper %d debrief is ready: %s to drill.", c.Exam.Code, c.Paper, count(len(added), "look-alike"))
-	if n := d.newMistakes(ms); n > 0 {
+	// Only a debrief adds exam mistakes, and jobs run one at a time, so the
+	// topic's exam mistakes now, less those when the job started, are the new
+	// ones: a belief already listed was reused, and a flagged miss's dropped.
+	after, countErr := w.St.Mistakes(ctx, c.Topic.ID)
+	if n := examMistakes(after) - d.examMistakes; countErr == nil && n > 0 {
 		reply += fmt.Sprintf(" %s added to your list.", count(n, "new mistake"))
 	}
-	return w.St.FinishJob(ctx, job.ID, store.JobResult{Added: len(added), Dropped: []string{}, CostUSD: cost, Reply: reply}, reply)
+	// The debrief is stored, so the job is done even if that count failed.
+	if err := w.St.FinishJob(ctx, job.ID, store.JobResult{Added: len(added), Dropped: []string{}, CostUSD: cost, Reply: reply}, reply); err != nil {
+		return err
+	}
+	return countErr
 }

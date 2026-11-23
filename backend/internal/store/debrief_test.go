@@ -266,3 +266,199 @@ func TestSittingLookAlikes(t *testing.T) {
 		t.Fatalf("an unknown sitting: %v, %v", got, err)
 	}
 }
+
+// A miss flagged as wrong while Claude was writing gets neither its
+// look-alike nor its mistake, and so no hit; the other misses keep theirs,
+// and disputes stay.
+func TestApplyDebriefSkipsFlaggedMisses(t *testing.T) {
+	st, url := storetest.Open(t)
+	ex := paperExam(t, st)
+	listed, _, err := st.AddMistake(ctx, "example", "objective-1", "the cheapest option is always right", "read the requirements first", mistakes.Chat, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	papers, all := sittingPapers(t, st, ex, 1)
+	qs := all[0]
+	s, answers, job := debriefed(t, st, papers[0], qs, now, 2, 4)
+	if err := st.FlagQuestion(ctx, qs[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := st.Mistakes(ctx, ex.TopicID)
+
+	ms := []store.DebriefMistake{
+		{Key: "c1:n1", AnswerID: answers[1].ID, SubtopicID: qs[1].SubtopicID, Belief: "a read replica takes writes", Correction: "only the primary takes writes"},
+		{Key: "c1:n2", AnswerID: answers[1].ID, SubtopicID: qs[1].SubtopicID, Belief: listed.Belief, Correction: listed.Correction},
+		{Key: "c1:n3", AnswerID: answers[3].ID, SubtopicID: qs[3].SubtopicID, Belief: "a bigger instance is always faster", Correction: "measure it first"},
+	}
+	las := []store.DebriefLookAlike{
+		{MirrorsID: qs[1].ID, SubtopicID: qs[1].SubtopicID, Question: lookAlike("A look-alike of the flagged question?", "c1:n1")},
+		{MirrorsID: qs[3].ID, SubtopicID: qs[3].SubtopicID, Question: lookAlike("A look-alike of question 4?", "c1:n3", "c1:n1")},
+	}
+	disputes := []store.Dispute{{Position: 2, QuestionID: qs[1].ID, Reason: "Option B also meets the requirements."}}
+	added, dropped, err := st.ApplyDebrief(ctx, s.ID, job, "Read the qualifiers first.", ms, las, disputes, now.Add(2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []format.Dropped{
+		{What: "mistake: a read replica takes writes", Reason: format.ReasonVoided},
+		{What: "mistake: the cheapest option is always right", Reason: format.ReasonVoided},
+		{What: "question: A look-alike of the flagged question?", Reason: format.ReasonVoided},
+	}
+	if !reflect.DeepEqual(dropped, want) {
+		t.Fatalf("dropped %+v, want %+v", dropped, want)
+	}
+
+	after, _ := st.Mistakes(ctx, ex.TopicID)
+	if len(after) != len(before)+1 {
+		t.Fatalf("%d mistakes, want %d: only question 4's is new", len(after), len(before)+1)
+	}
+	var fourth store.Mistake
+	for _, m := range after {
+		if m.Belief == "a read replica takes writes" {
+			t.Fatalf("the flagged miss's mistake was stored: %+v", m)
+		}
+		if m.Belief == "a bigger instance is always faster" {
+			fourth = m
+		}
+	}
+	if fourth.Source != "exam" || fourth.Status != "active" || fourth.Hits != 1 {
+		t.Fatalf("question 4's mistake %+v", fourth)
+	}
+	if m, _ := st.Mistake(ctx, listed.ID); m.Hits != 0 {
+		t.Fatalf("the flagged miss's reused belief got a hit: %+v", m)
+	}
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	var hits int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM mistake_events WHERE sitting_answer_id = $1`, answers[1].ID).Scan(&hits); err != nil || hits != 0 {
+		t.Fatalf("%d events on the flagged miss's answer, %v", hits, err)
+	}
+
+	if len(added) != 1 || added[0].MirrorsID == nil || *added[0].MirrorsID != qs[3].ID {
+		t.Fatalf("added %+v, want question 4's look-alike only", added)
+	}
+	if q := added[0]; q.Options[1].MistakeID != fourth.ID || q.Options[2].MistakeID != 0 || !slices.Equal(q.MistakeIDs, []int64{fourth.ID}) {
+		t.Fatalf("question 4's look-alike keeps no tag of the skipped mistake: %+v", q)
+	}
+	if got, _ := st.SittingLookAlikes(ctx, s.ID); !slices.Equal(ids(got), ids(added)) {
+		t.Fatalf("the sitting's look-alikes %v, want %v", ids(got), ids(added))
+	}
+	if got, _ := st.Sitting(ctx, s.ID); got.Debrief != "Read the qualifiers first." || !reflect.DeepEqual(got.Disputes, disputes) {
+		t.Fatalf("the sitting %+v: the debrief and its disputes are stored", got)
+	}
+}
+
+// A flag in progress holds the debrief until it commits, and the debrief then
+// sees the question flagged.
+func TestApplyDebriefWaitsForAFlag(t *testing.T) {
+	st, url := storetest.Open(t)
+	ex := paperExam(t, st)
+	papers, all := sittingPapers(t, st, ex, 1)
+	qs := all[0]
+	s, answers, job := debriefed(t, st, papers[0], qs, now, 2)
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	flag, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = flag.Rollback(ctx) }()
+	if _, err := flag.Exec(ctx, `UPDATE questions SET status = 'flagged' WHERE id = $1`, qs[1].ID); err != nil {
+		t.Fatal(err)
+	}
+
+	type result struct {
+		added []store.Question
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		added, _, err := st.ApplyDebrief(ctx, s.ID, job, "Read the qualifiers first.",
+			[]store.DebriefMistake{{Key: "c1:n1", AnswerID: answers[1].ID, SubtopicID: qs[1].SubtopicID, Belief: "a read replica takes writes", Correction: "only the primary does"}},
+			[]store.DebriefLookAlike{{MirrorsID: qs[1].ID, SubtopicID: qs[1].SubtopicID, Question: lookAlike("A look-alike of question 2?", "c1:n1")}},
+			nil, now.Add(2*time.Hour))
+		done <- result{added, err}
+	}()
+	select {
+	case r := <-done:
+		t.Fatalf("the debrief didn't wait for the flag: added %d, %v", len(r.added), r.err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := flag.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r := <-done
+	if r.err != nil || len(r.added) != 0 {
+		t.Fatalf("added %d look-alikes, %v; want none for a flagged miss", len(r.added), r.err)
+	}
+	if ms, _ := st.Mistakes(ctx, ex.TopicID); len(ms) != 0 {
+		t.Fatalf("mistakes %+v", ms)
+	}
+}
+
+// A sitting has one debrief job: retrying a failed one while the latest is
+// queued, running or done returns the latest.
+func TestRetryDebriefJobReturnsLatest(t *testing.T) {
+	st := storetest.New(t)
+	card := "You asked Claude to debrief EX-100 paper 1."
+	failedJob := func(sittingID int64) int64 {
+		t.Helper()
+		id, err := st.CreateChatJob(ctx, card, "request", store.JobRequest{Kind: store.JobDebrief, SittingID: sittingID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j, _ := st.ClaimJob(ctx); j == nil || j.ID != id {
+			t.Fatalf("claimed %+v, want job %d", j, id)
+		}
+		if err := st.FailJob(ctx, id, "Claude stopped before finishing."); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	failed := failedJob(7)
+	latest, err := st.CreateChatJob(ctx, card, "request", store.JobRequest{Kind: store.JobDebrief, SittingID: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := st.ChatHistory(ctx, 50)
+	retry := func(when string) {
+		t.Helper()
+		if got, err := st.RetryJob(ctx, failed); err != nil || got != latest {
+			t.Fatalf("retry while the latest is %s: job %d, %v; want %d", when, got, err, latest)
+		}
+	}
+	retry("queued")
+	if after, _ := st.ChatHistory(ctx, 50); len(after) != len(before) {
+		t.Fatalf("the retry added %d chat messages", len(after)-len(before))
+	}
+	if j, _ := st.ClaimJob(ctx); j == nil || j.ID != latest {
+		t.Fatalf("claimed %+v, want the latest job %d", j, latest)
+	}
+	if j, _ := st.ClaimJob(ctx); j != nil {
+		t.Fatalf("a second debrief job was queued: %+v", j)
+	}
+	retry("running")
+	if err := st.FinishJob(ctx, latest, store.JobResult{}, "Your debrief is ready."); err != nil {
+		t.Fatal(err)
+	}
+	retry("done")
+	if j, _ := st.ClaimJob(ctx); j != nil {
+		t.Fatalf("a retry queued a job: %+v", j)
+	}
+
+	// Another sitting's debrief doesn't stand in the way.
+	other := failedJob(8)
+	again, err := st.RetryJob(ctx, other)
+	if err != nil || again == other || again == latest {
+		t.Fatalf("retry of sitting 8's debrief gave job %d, %v", again, err)
+	}
+	if j, _ := st.Job(ctx, again); j.Status != "queued" || j.Request.Kind != store.JobDebrief || j.Request.SittingID != 8 {
+		t.Fatalf("the retry is a new queued debrief job for sitting 8: %+v", j)
+	}
+}

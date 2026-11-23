@@ -105,6 +105,43 @@ func TestValidateDebrief(t *testing.T) {
 		}
 	})
 
+	t.Run("a miss gets one new mistake in the whole debrief, and an earlier call's keys tag look-alikes", func(t *testing.T) {
+		ask := debriefAsk(false)
+		ask.Explained = map[int]string{2: "c1:n1"}
+		q := good("Which compose setting waits for a healthy database?")
+		q.Options[1].Mistake = "c1:n1" // an earlier call's mistake: kept
+		q.Options[2].Mistake = "c9:n9" // no earlier call's: cleared
+		q.Options[3].Mistake = "n2"    // a dropped second mistake's key: cleared
+		q5 := forImages("Which two keep the image small?")
+		q5.Options[2].Mistake = "n4"
+		r := DebriefReply{
+			NewMistakes: []ExamMistake{
+				{Key: "n2", Question: 2, Belief: "question 2 has an earlier call's mistake", Correction: "c"},
+				{Key: "n3", Question: 5, Belief: " ", Correction: "a blank belief doesn't use question 5 up"},
+				{Key: "n4", Question: 5, Belief: "a changed COPY keeps the layer cache", Correction: "it rebuilds that layer and the ones after"},
+				{Key: "n5", Question: 5, Belief: "a second belief for question 5", Correction: "c"},
+			},
+			LookAlikes: []LookAlike{likeOf(2, q), likeOf(5, q5)},
+		}
+		c := ValidateDebrief(r, ask, known())
+		if len(c.Mistakes) != 1 || c.Mistakes[0].Key != "n4" {
+			t.Fatalf("kept %+v", c.Mistakes)
+		}
+		want := []string{ReasonSecondMistake, ReasonFormat, ReasonSecondMistake}
+		if got := dropReasons(c.Dropped); !reflect.DeepEqual(got, want) {
+			t.Fatalf("dropped %v, want %v", got, want)
+		}
+		if got, want := tagsOf(c.LookAlikes[0].Question), []string{"", "c1:n1", "", ""}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("tags %v, want %v", got, want)
+		}
+		if got, want := tagsOf(c.LookAlikes[1].Question), []string{"", "", "n4", "", ""}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("tags %v, want %v", got, want)
+		}
+		if len(ask.Explained) != 1 {
+			t.Fatal("ValidateDebrief must not modify the ask")
+		}
+	})
+
 	t.Run("a look-alike mirrors a miss this call asks for, one per miss", func(t *testing.T) {
 		r := DebriefReply{LookAlikes: []LookAlike{
 			likeOf(2, good("Which compose setting waits for a healthy database?")),

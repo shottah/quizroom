@@ -433,6 +433,52 @@ func TestDebriefAsksAgainForMissingLookAlike(t *testing.T) {
 	})
 }
 
+// A miss gets one new mistake in the whole debrief: a retry sees the earlier
+// call's under its merged key, may tag with it, and can't add a second.
+func TestDebriefOneMistakePerMiss(t *testing.T) {
+	s := sit(t, "RWWMB") // misses 2, 3 and 5
+	wrongKind := s.like(3, "Single-answer, though question 3 is a Choose TWO?")
+	wrongKind.Question.Kind = format.Single
+	wrongKind.Question.Options = wrongKind.Question.Options[:4]
+	wrongKind.Question.Options[1].Correct = false
+	wrongKind.Question.Options[2].Mistake = "n1"
+	first := format.DebriefReply{Debrief: "Read the qualifiers.", LookAlikes: []format.LookAlike{s.like(2, "Look-alike 2?"), wrongKind, s.like(5, "Look-alike 5?")},
+		NewMistakes: []format.ExamMistake{{Key: "n1", Question: 3, Belief: "an image layer can be changed in place", Correction: "layers are read-only"}}}
+	again := s.like(3, "Look-alike 3?")
+	again.Question.Options[2].Mistake = "c1:n1"
+	again.Question.Options[3].Mistake = "n1"
+	retry := format.DebriefReply{LookAlikes: []format.LookAlike{again},
+		NewMistakes: []format.ExamMistake{{Key: "n1", Question: 3, Belief: "a layer cache survives any change", Correction: "a changed layer is rebuilt"}}}
+	f := newFakeRunner(t, debriefJSON(t, first), debriefJSON(t, retry))
+	if ok, err := worker(s.st, f).ProcessOne(ctx); !ok || err != nil {
+		t.Fatalf("ProcessOne = %v, %v", ok, err)
+	}
+	if len(f.requests) != 2 {
+		t.Fatalf("%d calls, want 2", len(f.requests))
+	}
+	if p := f.requests[1].Prompt; !strings.Contains(p, "- c1:n1 [images] new in this debrief, for question 3: an image layer can be changed in place\n") {
+		t.Fatalf("the retry's prompt doesn't list call 1's mistake:\n%s", p)
+	}
+	if p := f.requests[0].Prompt; strings.Contains(p, "new in this debrief") {
+		t.Fatalf("the first call lists nothing from this debrief:\n%s", p)
+	}
+
+	ms := s.examMistakes(t)
+	if len(ms) != 1 || ms[0].Belief != "an image layer can be changed in place" || ms[0].Hits != 1 || ms[0].Status != "active" {
+		t.Fatalf("new mistakes %+v, want only call 1's, with its hit", ms)
+	}
+	if got, want := s.lookAlikes(t), s.mirrored(2, 3, 5); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("look-alikes mirror %v, want %v", got, want)
+	}
+	las, _ := s.st.SittingLookAlikes(ctx, s.id)
+	if q := las[1]; q.Options[2].MistakeID != ms[0].ID || q.Options[3].MistakeID != 0 || fmt.Sprint(q.MistakeIDs) != fmt.Sprint([]int64{ms[0].ID}) {
+		t.Fatalf("question 3's look-alike is tagged %v, want call 1's mistake only", q.MistakeIDs)
+	}
+	if got, want := lastMessage(t, s.st), "Your EX-100 paper 1 debrief is ready: 3 look-alikes to drill. 1 new mistake added to your list."; got != want {
+		t.Fatalf("assistant message %q, want %q", got, want)
+	}
+}
+
 func TestDebriefFailureStoresNothing(t *testing.T) {
 	t.Run("a call fails", func(t *testing.T) {
 		s := sit(t, "WWWWWWWWWWWWR")
@@ -579,10 +625,14 @@ func TestDebriefPromptHasMissesInFull(t *testing.T) {
 		t.Fatalf("first call:\n%s", p)
 	}
 
-	// A later call: only its own questions in full, and a line for the rest.
+	// A later call: only its own questions in full, a line for the rest, and
+	// the earlier calls' new mistakes listed with their merged keys.
 	c.First, c.Ask = false, []int{4}
+	c.Added = []format.ExamMistake{{Key: "c1:n1", Question: 2, Belief: "the least overhead means the fewest services", Correction: "it means the least work to run"}}
 	p = chat.BuildDebriefPrompt(c)
 	for _, want := range []string{
+		"# Mistakes\n- m5 [compose] active: depends_on waits until a service is ready\n" +
+			"- c1:n1 [compose] new in this debrief, for question 2: the least overhead means the fewest services\n",
 		"## Question 4: Section B › compose, kind single, wrong\n",
 		"# Other questions\n- 1: Section A › images, right\n- 2: Section A › compose, wrong\n- 3: Section B › images, right\n",
 		"# This call\nWrite one look-alike for question 4.\nNew mistakes may only name that question.\nLeave debrief and disputes empty.\n",
@@ -594,9 +644,13 @@ func TestDebriefPromptHasMissesInFull(t *testing.T) {
 	if strings.Contains(p, "## Question 2:") || strings.Contains(p, "## Question 3:") || strings.Contains(p, "Write the debrief") {
 		t.Fatalf("later call:\n%s", p)
 	}
+	c.Mistakes = nil
+	if p := chat.BuildDebriefPrompt(c); !strings.Contains(p, "# Mistakes\n- c1:n1 [compose] new in this debrief") {
+		t.Fatalf("only this debrief's mistakes:\n%s", p)
+	}
 
 	// A first call with nothing to mirror, on a first sitting.
-	c.First, c.Ask, c.Mistakes, c.Sitting = true, nil, nil, store.Sitting{}
+	c.First, c.Ask, c.Added, c.Sitting = true, nil, nil, store.Sitting{}
 	c.UsedSeconds = 59
 	p = chat.BuildDebriefPrompt(c)
 	for _, want := range []string{"# Sitting\nPaper 2. Score: 2 of 4 right (50%). Time used: 0 of 130 minutes.\n", "# Mistakes\nNone yet.\n",
@@ -615,6 +669,8 @@ func TestDebriefSystemRules(t *testing.T) {
 		"exactly one look-alike for each question number asked for: the same subtopic and kind, a new scenario on the same idea",
 		"Tag a look-alike's wrong options with the mistake the miss revealed",
 		"Leave debrief and disputes empty",
+		"the ones this debrief added in earlier calls, keyed like c1:n1",
+		"That question gets no second mistake: tag with its key.",
 	} {
 		if !strings.Contains(sys, want) {
 			t.Fatalf("debrief system prompt is missing %q:\n%s", want, sys)
