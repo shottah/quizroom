@@ -272,7 +272,8 @@ func (s *Store) mistakeEvents(ctx context.Context, where string, id int64) ([]Mi
 // TopicAnswerHistory is every answer in a topic, oldest first, for replaying
 // the rating deviation.
 func (s *Store) TopicAnswerHistory(ctx context.Context, topicID int64) ([]HistoryAnswer, error) {
-	rows, err := s.pool.Query(ctx, `SELECT a.answered_at, a.p, q.kind = 'multi', jsonb_array_length(q.options), a.is_repeat
+	rows, err := s.pool.Query(ctx, `SELECT a.answered_at, a.p, q.kind, jsonb_array_length(q.options),
+		(SELECT count(*) FROM jsonb_array_elements(q.options) o WHERE (o->>'correct')::boolean), a.is_repeat
 		FROM answers a JOIN quizzes z ON z.id = a.quiz_id JOIN questions q ON q.id = a.question_id
 		WHERE z.topic_id = $1 AND a.answered_at IS NOT NULL ORDER BY a.answered_at, a.id`, topicID)
 	if err != nil {
@@ -282,7 +283,7 @@ func (s *Store) TopicAnswerHistory(ctx context.Context, topicID int64) ([]Histor
 	out := []HistoryAnswer{}
 	for rows.Next() {
 		var h HistoryAnswer
-		if err := rows.Scan(&h.At, &h.P, &h.Multi, &h.Options, &h.Repeat); err != nil {
+		if err := rows.Scan(&h.At, &h.P, &h.Kind, &h.Options, &h.Correct, &h.Repeat); err != nil {
 			return nil, err
 		}
 		out = append(out, h)

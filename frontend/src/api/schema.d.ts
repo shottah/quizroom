@@ -694,11 +694,16 @@ export interface components {
             p: number;
         };
         ReviewItem: {
+            /**
+             * Format: int64
+             * @description how many options to pick for a Choose-N question; 0 otherwise
+             */
+            choose: number;
             code: string;
             code_lang: string;
             correct: boolean;
             /** @enum {string} */
-            kind: "single" | "multi";
+            kind: "single" | "multi" | "choose";
             /** @description in the order they were shown */
             options: components["schemas"]["OptionFeedback"][] | null;
             /** Format: int64 */
@@ -745,12 +750,17 @@ export interface components {
             text: string;
         };
         ShownQuestion: {
+            /**
+             * Format: int64
+             * @description how many options to pick for a Choose-N question; 0 otherwise
+             */
+            choose: number;
             code: string;
             code_lang: string;
             /** Format: int64 */
             id: number;
             /** @enum {string} */
-            kind: "single" | "multi";
+            kind: "single" | "multi" | "choose";
             options: components["schemas"]["ShownOption"][] | null;
             stem: string;
             /** @description subtopic name */

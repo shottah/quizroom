@@ -108,3 +108,28 @@ func AddQuestions(t *testing.T, st *store.Store, topic, subtopic string, n, diff
 	}
 	return added
 }
+
+// AddChoose stores n valid Choose-2 questions with 5 options, of which 0 and 1
+// are correct, and distinct stems.
+func AddChoose(t *testing.T, st *store.Store, topic, subtopic string, n, difficulty int) []store.Question {
+	t.Helper()
+	qs := make([]format.Question, n)
+	for i := range qs {
+		qs[i] = format.Question{
+			Topic: topic, Subtopic: subtopic, Kind: format.Choose, Difficulty: difficulty,
+			Stem: fmt.Sprintf("Which two apply to %s/%s? (%d) (Choose two.)", topic, subtopic, serial.Add(1)),
+			Options: []format.Option{
+				{Text: "right one", Correct: true, Explanation: "this one is right"},
+				{Text: "right two", Correct: true, Explanation: "so is this"},
+				{Text: "wrong one", Explanation: "not this"},
+				{Text: "wrong two", Explanation: "not this either"},
+				{Text: "wrong three", Explanation: "nor this"},
+			},
+		}
+	}
+	added, dropped, err := st.ApplyReply(context.Background(), 0, format.Clean{Questions: qs}, time.Now().UTC())
+	if err != nil || len(dropped) != 0 || len(added) != n {
+		t.Fatalf("AddChoose: added %d, dropped %v, err %v", len(added), dropped, err)
+	}
+	return added
+}

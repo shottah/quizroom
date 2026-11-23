@@ -182,6 +182,39 @@ func TestAnswerRejectsBadChoice(t *testing.T) {
 	}
 }
 
+func TestPracticeChooseQuestion(t *testing.T) {
+	svc, st, _ := setup(t)
+	storetest.AddChoose(t, st, "docker", "compose", 6, 3)
+	s, err := svc.Start(ctx, "docker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown, err := svc.Next(ctx, s.QuizID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := shown.Question
+	if q.Kind != "choose" || q.Choose != 2 || len(q.Options) != 5 {
+		t.Fatalf("shown %+v", q)
+	}
+	if _, err := svc.Answer(ctx, s.QuizID, 1, []int{0, 1, 2}); !errors.Is(err, quiz.ErrBadChoice) {
+		t.Fatalf("three ticks: err %v, want ErrBadChoice", err)
+	}
+	theta := rating.ThetaFromSkill(rating.StartSkill)
+	b := rating.BFromDifficulty(3)
+	res, err := svc.Answer(ctx, s.QuizID, 1, []int{0, 1})
+	if err != nil || !res.Correct {
+		t.Fatalf("%+v %v", res, err)
+	}
+	answers, err := st.QuizAnswers(ctx, s.QuizID)
+	if err != nil || len(answers) == 0 {
+		t.Fatalf("answers %v %v", answers, err)
+	}
+	if want := rating.Predict(theta, b, 0.1); !near(answers[0].P, want) {
+		t.Fatalf("p = %v, want %v", answers[0].P, want)
+	}
+}
+
 // tagged adds n kubernetes/workloads questions whose option 1 (wrong) carries ref.
 func tagged(t *testing.T, st *store.Store, n int, ref string, newMistakes ...format.NewMistake) []store.Question {
 	t.Helper()

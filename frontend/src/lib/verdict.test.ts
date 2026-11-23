@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { askWhy, cleanStem, optionTag, verdict } from "./verdict";
+import { askWhy, chooseLabel, cleanStem, optionTag, verdict } from "./verdict";
 
 const o = (correct: boolean, chosen: boolean) => ({ correct, chosen });
 
@@ -86,5 +86,28 @@ describe("cleanStem", () => {
     expect(cleanStem("Which is true? (Pick all that apply.)", "single")).toBe("Which is true? (Pick all that apply.)");
     expect(cleanStem("Which are true?", "multi")).toBe("Which are true?");
     expect(cleanStem("Does (pick all that apply) mean anything here?", "multi")).toBe("Does (pick all that apply) mean anything here?");
+  });
+});
+
+describe("verdict · choose", () => {
+  const opt = (correct: boolean, chosen: boolean) => ({ correct, chosen });
+  it("says Right. when both answers are picked", () => {
+    expect(verdict([opt(false, false), opt(true, true), opt(false, false), opt(true, true), opt(false, false)], "choose")).toBe("Right.");
+  });
+  it("names the correct letters when wrong", () => {
+    const o = [opt(false, false), opt(true, true), opt(false, false), opt(true, false), opt(false, true)];
+    expect(verdict(o, "choose")).toBe("Not quite. The answers are B and D.");
+  });
+  it("tags options like multi", () => {
+    for (const o of [opt(true, true), opt(true, false), opt(false, true), opt(false, false)]) {
+      expect(optionTag(o, "choose")).toBe(optionTag(o, "multi"));
+    }
+  });
+  it("strips the Choose instruction from the stem", () => {
+    expect(cleanStem("Which two? (Choose two.)", "choose")).toBe("Which two?");
+  });
+  it("labels the pill", () => {
+    expect(chooseLabel(2)).toBe("Choose TWO");
+    expect(chooseLabel(3)).toBe("Choose THREE");
   });
 });

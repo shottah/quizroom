@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"quizroom/internal/format"
 	"quizroom/internal/mistakes"
 	"quizroom/internal/picker"
 	"quizroom/internal/rating"
@@ -50,9 +51,9 @@ func (e NotEnoughError) Error() string {
 	return fmt.Sprintf("No quiz right now: a quiz needs %d questions you haven't seen in the last 7 days, and this topic has %d. Write 15 at your level to add more.", picker.MinLength, e.Available)
 }
 
-// ErrBadChoice is an empty, out-of-range or duplicated choice, or more than
-// one choice on a single-answer question.
-var ErrBadChoice = errors.New("choose one option, or for pick-all questions one or more different options")
+// ErrBadChoice is an empty, out-of-range or duplicated choice, or more ticks
+// than the question allows.
+var ErrBadChoice = errors.New("choose one option; for pick-all questions one or more; for Choose-N questions up to N")
 
 type Started struct {
 	QuizID int64  `json:"quiz_id"`
@@ -70,7 +71,8 @@ type ShownQuestion struct {
 	Topic     string        `json:"topic" doc:"topic name"`
 	TopicSlug string        `json:"topic_slug"`
 	Subtopic  string        `json:"subtopic" doc:"subtopic name"`
-	Kind      string        `json:"kind" enum:"single,multi"`
+	Kind      string        `json:"kind" enum:"single,multi,choose"`
+	Choose    int           `json:"choose" doc:"how many options to pick for a Choose-N question; 0 otherwise"`
 	Stem      string        `json:"stem"`
 	Code      string        `json:"code"`
 	CodeLang  string        `json:"code_lang"`
@@ -146,7 +148,8 @@ type ReviewItem struct {
 	Position   int              `json:"position"`
 	QuestionID int64            `json:"question_id"`
 	Subtopic   string           `json:"subtopic" doc:"subtopic name"`
-	Kind       string           `json:"kind" enum:"single,multi"`
+	Kind       string           `json:"kind" enum:"single,multi,choose"`
+	Choose     int              `json:"choose" doc:"how many options to pick for a Choose-N question; 0 otherwise"`
 	Stem       string           `json:"stem"`
 	Code       string           `json:"code"`
 	CodeLang   string           `json:"code_lang"`
@@ -195,14 +198,14 @@ func (s *Service) withRand(f func(r *rand.Rand)) {
 }
 
 func guessFloor(q store.Question) float64 {
-	return rating.GuessFloor(q.Kind == "multi", len(q.Options))
+	return q.Floor()
 }
 
 func candidates(el []store.EligibleQuestion) []picker.Candidate {
 	out := make([]picker.Candidate, len(el))
 	for i, e := range el {
 		out[i] = picker.Candidate{QuestionID: e.ID, SubtopicID: e.SubtopicID, B: e.B, C: guessFloor(e.Question), NeverSeen: e.NeverSeen,
-			MistakeIDs: e.MistakeIDs, Multi: e.Kind == "multi"}
+			MistakeIDs: e.MistakeIDs, Multi: e.Rules().Checkboxes}
 	}
 	return out
 }
@@ -338,7 +341,7 @@ func (s *Service) Next(ctx context.Context, quizID int64) (Shown, error) {
 			return Shown{}, err
 		}
 		pq.SubtopicCounts[q.SubtopicID]++
-		if q.Kind == "multi" {
+		if q.Rules().Checkboxes {
 			multis++
 		}
 		pq.PrevSubtopic = q.SubtopicID
@@ -441,23 +444,16 @@ func (s *Service) shown(ctx context.Context, z store.Quiz, a store.Answer) (Show
 	return Shown{
 		QuizID: z.ID, Position: a.Position, Length: z.Length, Kind: z.Kind,
 		Thin: z.Kind != Check && a.Slot == "rating" && math.Abs(a.P-z.Target) > picker.FitWindow,
-		Question: &ShownQuestion{ID: q.ID, Topic: topic, TopicSlug: slug, Subtopic: subtopic, Kind: q.Kind, Stem: q.Stem,
+		Question: &ShownQuestion{ID: q.ID, Topic: topic, TopicSlug: slug, Subtopic: subtopic, Kind: q.Kind, Choose: q.Rules().ToPick(len(q.CorrectIDs())), Stem: q.Stem,
 			Code: q.Code, CodeLang: q.CodeLang, Options: opts},
 	}, nil
 }
 
-func correctIDs(q store.Question) []int {
-	out := []int{}
-	for i, o := range q.Options {
-		if o.Correct {
-			out = append(out, i)
-		}
-	}
-	return out
-}
-
-func checkChoice(q store.Question, chosen []int) ([]int, error) {
-	if len(chosen) == 0 || (q.Kind != "multi" && len(chosen) != 1) {
+// CheckChoice returns the chosen option IDs sorted, or ErrBadChoice when they
+// are duplicated, out of range, more than the question allows, or none and
+// allowEmpty is false.
+func CheckChoice(q store.Question, chosen []int, allowEmpty bool) ([]int, error) {
+	if (len(chosen) == 0 && !allowEmpty) || len(chosen) > q.Rules().MaxTicks(len(q.Options), len(q.CorrectIDs())) {
 		return nil, ErrBadChoice
 	}
 	seen := map[int]bool{}
@@ -478,11 +474,11 @@ func (s *Service) Answer(ctx context.Context, quizID int64, position int, chosen
 	now := s.now()
 	after, _, err := s.St.ApplyAnswer(ctx, quizID, position, now, func(st store.AnswerState) (store.AnswerUpdate, error) {
 		q := st.Question
-		sorted, err := checkChoice(q, chosen)
+		sorted, err := CheckChoice(q, chosen, false)
 		if err != nil {
 			return store.AnswerUpdate{}, err
 		}
-		correct := slices.Equal(sorted, correctIDs(q))
+		correct := slices.Equal(sorted, q.CorrectIDs())
 		r := rating.Apply(st.Rating.Theta, q.B, guessFloor(q), st.Rating.N, q.N, correct, st.Answer.Repeat)
 		rdBefore := currentRD(st.Rating, now)
 		rdAfter := rating.Narrow(rdBefore, rating.Info(st.Answer.P, guessFloor(q)), st.Answer.Repeat)
@@ -533,7 +529,7 @@ func feedback(q store.Question, a store.Answer, ms map[int64]store.Mistake) []Op
 // on come from the events the answer recorded, so a repeat returns the same.
 func result(st store.AnswerState, events []store.MistakeEvent) Result {
 	q, a := st.Question, st.Answer
-	res := Result{CorrectIDs: correctIDs(q), Options: feedback(q, a, st.Mistakes), MistakesHit: []MistakeHit{},
+	res := Result{CorrectIDs: q.CorrectIDs(), Options: feedback(q, a, st.Mistakes), MistakesHit: []MistakeHit{},
 		MovedOn: []MistakeNote{}, P: a.P, AnswersInTopic: st.Rating.N, Finished: a.Position >= st.Quiz.Length}
 	if a.Correct != nil {
 		res.Correct = *a.Correct
@@ -630,7 +626,7 @@ func (s *Service) Summary(ctx context.Context, quizID int64) (Summary, error) {
 		if err != nil {
 			return Summary{}, err
 		}
-		sum.Review = append(sum.Review, ReviewItem{Position: a.Position, QuestionID: q.ID, Subtopic: subName[q.SubtopicID], Kind: q.Kind,
+		sum.Review = append(sum.Review, ReviewItem{Position: a.Position, QuestionID: q.ID, Subtopic: subName[q.SubtopicID], Kind: q.Kind, Choose: q.Rules().ToPick(len(q.CorrectIDs())),
 			Stem: q.Stem, Code: q.Code, CodeLang: q.CodeLang, Correct: a.Correct != nil && *a.Correct,
 			Options: feedback(q, a, byID)})
 	}
@@ -731,7 +727,8 @@ func (s *Service) BackfillRD(ctx context.Context) error {
 			if last != nil {
 				rd = rating.Widen(rd, h.At.Sub(*last).Hours()/24)
 			}
-			rd = rating.Narrow(rd, rating.Info(h.P, rating.GuessFloor(h.Multi, h.Options)), h.Repeat)
+			rules, _ := format.Kind(h.Kind).Rules()
+			rd = rating.Narrow(rd, rating.Info(h.P, rules.Floor(h.Options, h.Correct)), h.Repeat)
 			last = &hist[i].At
 		}
 		if err := s.St.SetRD(ctx, id, &rd, last); err != nil {

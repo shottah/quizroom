@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"quizroom/internal/format"
 	"quizroom/internal/mistakes"
 )
 
@@ -62,8 +63,9 @@ type Rating struct {
 type HistoryAnswer struct {
 	At      time.Time
 	P       float64
-	Multi   bool
+	Kind    string
 	Options int
+	Correct int
 	Repeat  bool
 }
 
@@ -94,6 +96,28 @@ type Question struct {
 	SectionID     *int64 `json:"section_id"`
 	PaperPosition *int   `json:"paper_position"`
 	MirrorsID     *int64 `json:"mirrors_id"`
+}
+
+// CorrectIDs are the indexes of the correct options, ascending.
+func (q Question) CorrectIDs() []int {
+	out := []int{}
+	for i, o := range q.Options {
+		if o.Correct {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// Rules are the rules of the question's kind; the zero Rules for an unknown kind.
+func (q Question) Rules() format.Rules {
+	r, _ := format.Kind(q.Kind).Rules()
+	return r
+}
+
+// Floor is the chance of a lucky guess on this question.
+func (q Question) Floor() float64 {
+	return q.Rules().Floor(len(q.Options), len(q.CorrectIDs()))
 }
 
 type EligibleQuestion struct {

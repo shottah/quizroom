@@ -1160,6 +1160,11 @@
       "ReviewItem": {
         "additionalProperties": false,
         "properties": {
+          "choose": {
+            "description": "how many options to pick for a Choose-N question; 0 otherwise",
+            "format": "int64",
+            "type": "integer"
+          },
           "code": {
             "type": "string"
           },
@@ -1172,7 +1177,8 @@
           "kind": {
             "enum": [
               "single",
-              "multi"
+              "multi",
+              "choose"
             ],
             "type": "string"
           },
@@ -1207,6 +1213,7 @@
           "question_id",
           "subtopic",
           "kind",
+          "choose",
           "stem",
           "code",
           "code_lang",
@@ -1307,6 +1314,11 @@
       "ShownQuestion": {
         "additionalProperties": false,
         "properties": {
+          "choose": {
+            "description": "how many options to pick for a Choose-N question; 0 otherwise",
+            "format": "int64",
+            "type": "integer"
+          },
           "code": {
             "type": "string"
           },
@@ -1320,7 +1332,8 @@
           "kind": {
             "enum": [
               "single",
-              "multi"
+              "multi",
+              "choose"
             ],
             "type": "string"
           },
@@ -1354,6 +1367,7 @@
           "topic_slug",
           "subtopic",
           "kind",
+          "choose",
           "stem",
           "code",
           "code_lang",

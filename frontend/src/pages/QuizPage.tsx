@@ -8,7 +8,7 @@ import { dateText, dueText } from "../lib/due";
 import { returnLine } from "../lib/mistakes";
 import { eloDelta, eloText, levelChange, skillNote } from "../lib/skill";
 import { endedEarly, scoreSentence, sentence } from "../lib/summary";
-import { askWhy, cleanStem, letterList, optionTag, verdict, type Kind } from "../lib/verdict";
+import { askWhy, chooseLabel, cleanStem, letterList, optionTag, verdict, type Kind } from "../lib/verdict";
 
 const PICK_ALL = "Pick all that apply. It only counts as right if you pick every correct option and no wrong ones.";
 const SCHEDULE =
@@ -28,7 +28,7 @@ function Dots({ position, length }: { position: number; length: number }) {
 type Feedback = S["OptionFeedback"];
 
 function optionClass(o: Feedback, kind: Kind): string {
-  if (o.correct && !o.chosen && kind === "multi") return "opt correct missed";
+  if (o.correct && !o.chosen && kind !== "single") return "opt correct missed";
   if (o.correct) return "opt correct";
   if (o.chosen) return "opt chosen-wrong";
   return "opt dim";
@@ -186,7 +186,9 @@ function QuestionView({ quizId, shown }: { quizId: number; shown: S["Shown"] }) 
   const [chosen, setChosen] = useState<number[]>([]);
   const [result, setResult] = useState<S["Result"] | null>(null);
   const cardRef = useRef<HTMLElement>(null);
-  const multi = q.kind === "multi";
+  const kind: Kind = q.kind;
+  const checkboxes = kind !== "single";
+  const full = kind === "choose" && chosen.length >= q.choose;
 
   useSetChatPage(
     result
@@ -220,7 +222,7 @@ function QuestionView({ quizId, shown }: { quizId: number; shown: S["Shown"] }) 
   });
 
   const toggle = (id: number) =>
-    setChosen((c) => (multi ? (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]) : [id]));
+    setChosen((c) => (checkboxes ? (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]) : [id]));
 
   return (
     <article className="card quiz-card" ref={cardRef}>
@@ -234,7 +236,7 @@ function QuestionView({ quizId, shown }: { quizId: number; shown: S["Shown"] }) 
         <Dots position={shown.position} length={shown.length} />
       </header>
       <p className="sr-only" role="status" aria-live="polite">
-        {result ? verdict(result.options ?? [], multi ? "multi" : "single") : ""}
+        {result ? verdict(result.options ?? [], kind) : ""}
       </p>
       {shown.thin && !result && !isCheck ? (
         <p className="note">
@@ -242,7 +244,7 @@ function QuestionView({ quizId, shown }: { quizId: number; shown: S["Shown"] }) 
           account.
         </p>
       ) : null}
-      <RichText text={cleanStem(q.stem, multi ? "multi" : "single")} className="stem" />
+      <RichText text={cleanStem(q.stem, kind)} className="stem" />
       {q.code ? (
         <pre className="code">
           <code data-lang={q.code_lang}>{q.code}</code>
@@ -251,7 +253,7 @@ function QuestionView({ quizId, shown }: { quizId: number; shown: S["Shown"] }) 
       {result ? (
         <FeedbackView
           result={result}
-          kind={multi ? "multi" : "single"}
+          kind={kind}
           topic={q.topic}
           flagged={flag.isSuccess}
           onFlag={() => flag.mutate()}
@@ -264,15 +266,17 @@ function QuestionView({ quizId, shown }: { quizId: number; shown: S["Shown"] }) 
             if (chosen.length > 0) answer.mutate();
           }}
         >
-          {multi ? <p className="pill">{PICK_ALL}</p> : null}
-          <ul className={multi ? "options multi" : "options"}>
+          {kind === "multi" ? <p className="pill">{PICK_ALL}</p> : null}
+          {kind === "choose" ? <p className="pill">{chooseLabel(q.choose)}</p> : null}
+          <ul className={checkboxes ? "options multi" : "options"}>
             {(q.options ?? []).map((o, i) => (
               <li key={o.id}>
                 <label className={chosen.includes(o.id) ? "opt pick selected" : "opt pick"}>
                   <input
-                    type={multi ? "checkbox" : "radio"}
+                    type={checkboxes ? "checkbox" : "radio"}
                     name="option"
                     checked={chosen.includes(o.id)}
+                    disabled={full && !chosen.includes(o.id)}
                     onChange={() => toggle(o.id)}
                   />
                   <span className="letter">{letter(i)}</span>

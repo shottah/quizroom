@@ -1,6 +1,6 @@
 import { letter, plural } from "../hooks";
 
-export type Kind = "single" | "multi";
+export type Kind = "single" | "multi" | "choose";
 type Opt = { correct: boolean; chosen: boolean };
 
 /** The one-line verdict on an answer. Options are in the order shown. */
@@ -10,6 +10,11 @@ export function verdict(options: Opt[], kind: Kind): string {
     const answer = options.findIndex((o) => o.correct);
     return `Not quite. The answer is ${letter(answer)}.`;
   }
+  if (kind === "choose") {
+    if (options.every((o) => o.chosen === o.correct)) return "Right.";
+    const letters = options.flatMap((o, i) => (o.correct ? [letter(i)] : []));
+    return `Not quite. The answers are ${letterList(letters)}.`;
+  }
   const correct = options.filter((o) => o.correct).length;
   const found = options.filter((o) => o.correct && o.chosen).length;
   const wrong = options.filter((o) => !o.correct && o.chosen).length;
@@ -17,6 +22,11 @@ export function verdict(options: Opt[], kind: Kind): string {
   if (wrong === 0) return `Not quite. You found ${found} of ${correct} correct options.`;
   if (found === correct) return `Not quite. You picked ${plural(wrong, "wrong option", "wrong options")}.`;
   return `Not quite. You found ${found} of ${correct} correct options and picked ${wrong} wrong.`;
+}
+
+/** The pill that says how many to pick on a Choose-N question. */
+export function chooseLabel(n: number): string {
+  return `Choose ${n === 2 ? "TWO" : n === 3 ? "THREE" : n}`;
 }
 
 /** The small label beside an option after answering. */
@@ -47,6 +57,7 @@ export function askWhy(options: Opt[], kind: Kind): string {
 
 /** Drops the "(Pick all that apply.)" older pick-all stems end with: the app shows that instruction itself. */
 export function cleanStem(stem: string, kind: Kind): string {
+  if (kind === "choose") return stem.replace(/\s*\((?:choose|select) (?:two|three|2|3)\.?\)\s*$/i, "");
   if (kind !== "multi") return stem;
   return stem.replace(/\s*\((?:pick|select|choose) all that apply\.?\)\s*$/i, "");
 }
