@@ -1565,6 +1565,9 @@ body.feedback-open .toast {
 .paper-row:first-of-type {
   border-top: 0;
 }
+.paper-row .confirm {
+  margin-top: 0.5rem;
+}
 .sitting-list,
 .exam-list {
   margin: 0.4rem 0 0;

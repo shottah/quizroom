@@ -9,6 +9,7 @@ import {
   rubricNote,
   scoreLine,
   sectionScore,
+  sitConfirm,
   usedText,
   voidedText,
 } from "./exam";
@@ -68,6 +69,15 @@ describe("rubricNote", () => {
     expect(rubricNote(false, true)).toBe("");
     expect(rubricNote(true, false)).toBe("");
     expect(rubricNote(true, true)).toBe("");
+  });
+});
+
+describe("sitConfirm", () => {
+  it("warns that the clock starts at once and doesn't stop", () => {
+    expect(sitConfirm(2, 130, false)).toBe("Start paper 2? The 130-minute clock starts now and doesn't stop.");
+  });
+  it("names a resit", () => {
+    expect(sitConfirm(2, 130, true)).toBe("Start a resit of paper 2? The 130-minute clock starts now and doesn't stop.");
   });
 });
 

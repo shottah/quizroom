@@ -40,6 +40,12 @@ export function rubricNote(locked: boolean, writing: boolean): string {
   return locked || writing ? "" : "You can still change this rubric in the chat until Paper 1 is written.";
 }
 
+/** The question "Sit paper N" or "Resit paper N" asks before the clock starts. */
+export function sitConfirm(paper: number, minutes: number, resit: boolean): string {
+  const start = resit ? `Start a resit of paper ${paper}?` : `Start paper ${paper}?`;
+  return `${start} The ${minutes}-minute clock starts now and doesn't stop.`;
+}
+
 export function guideLine(passMark: number, passScale: number): string {
   if (passScale === 100) return `pass mark ${passMark}%`;
   return `pass mark ${passMark} scaled (≈${Math.round((passMark / passScale) * 100)}% raw)`;

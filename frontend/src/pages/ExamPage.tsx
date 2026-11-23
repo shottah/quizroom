@@ -5,7 +5,7 @@ import { useChat, useSetChatPage } from "../chatContext";
 import { RichText } from "../components/RichText";
 import { useStatus } from "../hooks";
 import { dateText } from "../lib/due";
-import { clock, guideLine, rubricLine, rubricNote, voidedText } from "../lib/exam";
+import { clock, guideLine, rubricLine, rubricNote, sitConfirm, voidedText } from "../lib/exam";
 import { go } from "../router";
 
 function SittingRow({ s, open, now }: { s: S["SittingBrief"]; open: S["OpenSitting"]; now: number }) {
@@ -51,6 +51,8 @@ export function ExamPage({ id }: { id: number }) {
     },
   });
 
+  // The paper whose "Sit paper N" was pressed: its clock starts only on Start.
+  const [confirming, setConfirming] = useState<number | null>(null);
   const hasOpen = exam.data?.open != null;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -132,10 +134,25 @@ export function ExamPage({ id }: { id: number }) {
                   Paper {p.number} · {p.questions} questions
                 </strong>
                 {v ? <span className="muted small">{v}</span> : null}
-                <button className="secondary" disabled={open !== null || sit.isPending} onClick={() => sit.mutate(p.id)}>
-                  {taken ? "Resit" : "Sit"} paper {p.number}
-                </button>
+                {confirming === p.id ? null : (
+                  <button className="secondary" disabled={open !== null || sit.isPending} onClick={() => setConfirming(p.id)}>
+                    {taken ? "Resit" : "Sit"} paper {p.number}
+                  </button>
+                )}
               </div>
+              {confirming === p.id ? (
+                <div className="confirm" role="alertdialog" aria-label={`${taken ? "Resit" : "Sit"} paper ${p.number}`}>
+                  <p>{sitConfirm(p.number, e.minutes, taken)}</p>
+                  <div className="actions">
+                    <button className="primary" disabled={open !== null || sit.isPending} onClick={() => sit.mutate(p.id)}>
+                      Start
+                    </button>
+                    <button className="secondary" onClick={() => setConfirming(null)}>
+                      Not yet
+                    </button>
+                  </div>
+                </div>
+              ) : null}
               {sittings.length > 0 ? (
                 <ul className="sitting-list">
                   {sittings.map((s) => (
