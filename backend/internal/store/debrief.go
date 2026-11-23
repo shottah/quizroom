@@ -40,7 +40,8 @@ type DebriefLookAlike struct {
 // second debrief wait for the first and then see its text. First it locks the
 // misses' questions against a flag: a look-alike or mistake whose miss is
 // flagged by then is dropped, so neither it nor its hit is stored, and a flag
-// that comes after finds the look-alikes stored here.
+// that comes after finds the look-alikes stored here. Then it locks the
+// existing mistakes it will change, in ID order (see lockMistakes).
 // Each mistake is inserted with source exam; a belief already in the topic
 // (case-insensitive) is reused instead. Each gets a hit linked to the sitting
 // answer it explains, at the sitting's submitted_at, once per mistake and
@@ -74,6 +75,9 @@ func (s *Store) ApplyDebrief(ctx context.Context, sittingID, jobID int64, text s
 		}
 		flaggedAnswer, flaggedQuestion, err := lockMisses(ctx, tx, sittingID, ms, las)
 		if err != nil {
+			return err
+		}
+		if err := lockMistakes(ctx, tx, topicID, ms, las, flaggedAnswer, flaggedQuestion); err != nil {
 			return err
 		}
 
@@ -192,6 +196,36 @@ func lockMisses(ctx context.Context, tx pgx.Tx, sittingID int64, ms []DebriefMis
 		byAnswer[answerID], byQuestion[questionID] = flagged, flagged
 	}
 	return byAnswer, byQuestion, rows.Err()
+}
+
+// lockMistakes locks the existing mistakes a debrief will change, FOR UPDATE
+// and in ID order as an answer, a submit and a flag lock them, so a flag that
+// replays some of them waits for this transaction, or this one for the flag,
+// and neither deadlocks: the topic's mistakes that the misses' new mistakes
+// reuse by belief (case-insensitive), and the ones the look-alikes are tagged
+// with by m<id>. What's flagged is left out, as nothing is stored for it.
+func lockMistakes(ctx context.Context, tx pgx.Tx, topicID int64, ms []DebriefMistake, las []DebriefLookAlike,
+	flaggedAnswer, flaggedQuestion map[int64]bool) error {
+	beliefs := []string{}
+	for _, m := range ms {
+		if !flaggedAnswer[m.AnswerID] {
+			beliefs = append(beliefs, m.Belief)
+		}
+	}
+	tagged := []int64{}
+	for _, la := range las {
+		if !flaggedQuestion[la.MirrorsID] {
+			_, tags := resolveTags(la.Question.Options, nil) // new mistakes' keys resolve to nothing yet
+			tagged = append(tagged, tags...)
+		}
+	}
+	if len(beliefs) == 0 && len(tagged) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `SELECT id FROM mistakes
+		WHERE (topic_id = $1 AND lower(belief) IN (SELECT lower(b) FROM unnest($2::text[]) b)) OR id = ANY($3)
+		ORDER BY id FOR UPDATE`, topicID, beliefs, tagged)
+	return err
 }
 
 // SittingLookAlikes are the active look-alikes that the sitting's debrief

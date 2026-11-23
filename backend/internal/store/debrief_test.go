@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
@@ -401,6 +402,113 @@ func TestApplyDebriefWaitsForAFlag(t *testing.T) {
 	}
 	if ms, _ := st.Mistakes(ctx, ex.TopicID); len(ms) != 0 {
 		t.Fatalf("mistakes %+v", ms)
+	}
+}
+
+// waitBlocked waits until some backend is waiting for a lock that pid holds.
+// It polls on its own connection, outside any transaction, so each look is
+// fresh.
+func waitBlocked(t *testing.T, url string, pid uint32) {
+	t.Helper()
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var blocked bool
+		if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid)))`, int64(pid)).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("nothing waited for backend %d's locks", pid)
+		}
+	}
+}
+
+// A debrief locks the existing mistakes it changes in ID order, as a flag
+// replays them, whatever order the reply names them in. Here a flag holds the
+// older mistake and wants the newer one, while the debrief reaches the newer
+// one first: neither may deadlock.
+func TestApplyDebriefLocksMistakesInIDOrder(t *testing.T) {
+	type debrief func(older, newer store.Mistake, answers []store.SittingAnswer, qs []store.Question) ([]store.DebriefMistake, []store.DebriefLookAlike)
+	for _, c := range []struct {
+		name    string
+		debrief debrief // what's stored for misses 2 and 4
+		hits    [2]int  // the older and the newer mistake's hits after it
+	}{
+		{"reused beliefs, the newer named first", func(older, newer store.Mistake, answers []store.SittingAnswer, qs []store.Question) ([]store.DebriefMistake, []store.DebriefLookAlike) {
+			return []store.DebriefMistake{
+				{Key: "c1:n1", AnswerID: answers[3].ID, SubtopicID: qs[3].SubtopicID, Belief: newer.Belief, Correction: newer.Correction},
+				{Key: "c1:n2", AnswerID: answers[1].ID, SubtopicID: qs[1].SubtopicID, Belief: older.Belief, Correction: older.Correction},
+			}, nil
+		}, [2]int{1, 1}},
+		{"a reused belief, and a look-alike tagged with the older mistake", func(older, newer store.Mistake, answers []store.SittingAnswer, qs []store.Question) ([]store.DebriefMistake, []store.DebriefLookAlike) {
+			ms := []store.DebriefMistake{{Key: "c1:n1", AnswerID: answers[3].ID, SubtopicID: qs[3].SubtopicID, Belief: newer.Belief, Correction: newer.Correction}}
+			las := []store.DebriefLookAlike{{MirrorsID: qs[1].ID, SubtopicID: qs[1].SubtopicID, Question: lookAlike("A look-alike of question 2?", fmt.Sprintf("m%d", older.ID))}}
+			return ms, las
+		}, [2]int{0, 1}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			st, url := storetest.Open(t)
+			ex := paperExam(t, st)
+			older, _, err := st.AddMistake(ctx, "example", "objective-1", "the cheapest option is always right", "read the requirements first", mistakes.Chat, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			newer, _, err := st.AddMistake(ctx, "example", "objective-1", "a bigger instance is always faster", "measure it first", mistakes.Chat, now)
+			if err != nil || newer.ID <= older.ID {
+				t.Fatalf("mistakes m%d, m%d, %v", older.ID, newer.ID, err)
+			}
+			papers, all := sittingPapers(t, st, ex, 1)
+			qs := all[0]
+			s, answers, job := debriefed(t, st, papers[0], qs, now, 2, 4)
+			ms, las := c.debrief(older, newer, answers, qs)
+
+			conn, err := pgx.Connect(ctx, url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close(ctx)
+			flag, err := conn.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = flag.Rollback(ctx) }()
+			lock := func(id int64) error {
+				wait, cancel := context.WithTimeout(ctx, 10*time.Second)
+				defer cancel()
+				_, err := flag.Exec(wait, `SELECT id FROM mistakes WHERE id = $1 FOR UPDATE`, id)
+				return err
+			}
+			if err := lock(older.ID); err != nil {
+				t.Fatal(err)
+			}
+
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := st.ApplyDebrief(ctx, s.ID, job, "Read the qualifiers first.", ms, las, nil, now.Add(2*time.Hour))
+				done <- err
+			}()
+			waitBlocked(t, url, conn.PgConn().PID())
+			if err := lock(newer.ID); err != nil {
+				t.Fatalf("the flag couldn't lock m%d after m%d: %v", newer.ID, older.ID, err)
+			}
+			if err := flag.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatalf("the debrief: %v", err)
+			}
+			for i, m := range []store.Mistake{older, newer} {
+				if got, _ := st.Mistake(ctx, m.ID); got.Hits != c.hits[i] {
+					t.Fatalf("m%d after the debrief: %+v, want %d hits", m.ID, got, c.hits[i])
+				}
+			}
+		})
 	}
 }
 
