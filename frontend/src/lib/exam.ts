@@ -16,6 +16,12 @@ export function msLeft(deadline: string, serverNow: string, fetchedAt: number, n
   return Math.max(0, atFetch - (now - fetchedAt));
 }
 
+/** No time is left: the clock shows 0:00:00. Without a clock to go by (an
+ * unreadable deadline) it never is. */
+export function timeUp(ms: number): boolean {
+  return Number.isFinite(ms) && ms <= 0;
+}
+
 /** Time used as h:mm. */
 export function usedText(seconds: number): string {
   const total = Math.floor(Math.max(0, seconds) / 60);

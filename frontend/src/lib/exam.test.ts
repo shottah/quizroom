@@ -10,6 +10,7 @@ import {
   scoreLine,
   sectionScore,
   sitConfirm,
+  timeUp,
   usedText,
   voidedText,
 } from "./exam";
@@ -32,6 +33,18 @@ describe("msLeft", () => {
   });
   it("never goes below zero", () => {
     expect(msLeft("2026-11-22T10:00:00Z", "2026-11-22T10:00:30Z", 0, 5000)).toBe(0);
+  });
+});
+
+describe("timeUp", () => {
+  it("is true once no time is left", () => {
+    expect(timeUp(0)).toBe(true);
+    expect(timeUp(-1000)).toBe(true);
+  });
+  it("is false while time is left, or with no clock to go by", () => {
+    expect(timeUp(1)).toBe(false);
+    expect(timeUp(600_000)).toBe(false);
+    expect(timeUp(Number.NaN)).toBe(false);
   });
 });
 

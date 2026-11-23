@@ -6,7 +6,7 @@ import { SittingResults } from "../components/SittingResults";
 import { InlineText, RichText } from "../components/RichText";
 import { letter } from "../hooks";
 import { saveQueue } from "../lib/saveQueue";
-import { clock, msLeft, reviewCounts } from "../lib/exam";
+import { clock, msLeft, reviewCounts, timeUp } from "../lib/exam";
 import { chooseLabel, cleanStem } from "../lib/verdict";
 
 type Q = S["SittingQuestion"];
@@ -60,6 +60,8 @@ function SittingScreen({ sitting, fetchedAt }: { sitting: S["SittingView"]; fetc
   }, []);
 
   const left = msLeft(sitting.deadline, sitting.now, fetchedAt, now);
+  // At 0:00:00 the answers lock while the automatic submit runs.
+  const over = timeUp(left);
 
   const settle = () => void qc.invalidateQueries({ queryKey: ["sitting", sitting.id] });
   const retry = useRef<number | undefined>(undefined);
@@ -86,14 +88,14 @@ function SittingScreen({ sitting, fetchedAt }: { sitting: S["SittingView"]; fetc
     };
   }, []);
   useEffect(() => {
-    if (Number.isFinite(left) && left <= 0 && !timedOut.current) {
+    if (over && !timedOut.current) {
       timedOut.current = true;
       // Wait for unsent saves, but no longer than the server's grace.
       void Promise.race([queue.drain(), new Promise((r) => (graceTimer.current = window.setTimeout(r, 3000)))]).then(() => {
         if (alive.current) submit.mutate(true);
       });
     }
-  }, [left, submit]);
+  }, [over, submit]);
 
   // Saves go one at a time, in order (see lib/saveQueue). A failed one is kept
   // so it can be retried, and it blocks Submit.
@@ -208,6 +210,7 @@ function SittingScreen({ sitting, fetchedAt }: { sitting: S["SittingView"]; fetc
                 <input
                   type="checkbox"
                   checked={m.marked}
+                  disabled={over}
                   onChange={() => change(q.position, { ...m, marked: !m.marked })}
                 />{" "}
                 Mark for review
@@ -228,7 +231,7 @@ function SittingScreen({ sitting, fetchedAt }: { sitting: S["SittingView"]; fetc
                       type={checkboxes ? "checkbox" : "radio"}
                       name={`option-${q.position}`}
                       checked={m.chosen.includes(o.id)}
-                      disabled={full && !m.chosen.includes(o.id)}
+                      disabled={over || (full && !m.chosen.includes(o.id))}
                       onChange={() => toggle(o.id)}
                     />
                     <span className="letter">{letter(i)}</span>
