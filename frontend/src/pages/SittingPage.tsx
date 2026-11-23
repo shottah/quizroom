@@ -25,13 +25,15 @@ function ReviewGrid({
     <ul className="review-grid">
       {qs.map((q, i) => {
         const m = mine[q.position];
-        const state = m.marked ? "marked" : m.chosen.length > 0 ? "answered" : "unanswered";
+        // Marked is shown on top of answered or unanswered, so a marked
+        // question that's still blank stands out from one that's answered.
+        const state = m.chosen.length > 0 ? "answered" : "unanswered";
         return (
           <li key={q.position}>
             <button
-              className={`rv ${state}`}
+              className={`rv ${state}${m.marked ? " marked" : ""}`}
               onClick={() => onJump(i)}
-              aria-label={`Question ${q.position}, ${state}`}
+              aria-label={`Question ${q.position}, ${state}${m.marked ? ", marked for review" : ""}`}
             >
               {q.position}
             </button>
