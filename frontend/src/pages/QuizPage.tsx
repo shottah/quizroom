@@ -2,13 +2,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { api, message, unwrap, type S } from "../api/client";
 import { useChat, useChatAside, useSetChatPage } from "../chatContext";
+import { AnsweredOptions } from "../components/AnsweredOptions";
 import { InlineText, RichText } from "../components/RichText";
 import { letter, useGenerate, useStartQuiz, useStatus } from "../hooks";
 import { dateText, dueText } from "../lib/due";
 import { returnLine } from "../lib/mistakes";
 import { eloDelta, eloText, levelChange, skillNote } from "../lib/skill";
 import { endedEarly, scoreSentence, sentence } from "../lib/summary";
-import { askWhy, chooseLabel, cleanStem, letterList, optionTag, verdict, type Kind } from "../lib/verdict";
+import { askWhy, chooseLabel, cleanStem, letterList, verdict, type Kind } from "../lib/verdict";
 
 const PICK_ALL = "Pick all that apply. It only counts as right if you pick every correct option and no wrong ones.";
 const SCHEDULE =
@@ -22,47 +23,6 @@ function Dots({ position, length }: { position: number; length: number }) {
         <span key={i} className={i + 1 < position ? "dot done" : i + 1 === position ? "dot now" : "dot"} />
       ))}
     </span>
-  );
-}
-
-type Feedback = S["OptionFeedback"];
-
-function optionClass(o: Feedback, kind: Kind): string {
-  if (o.correct && !o.chosen && kind !== "single") return "opt correct missed";
-  if (o.correct) return "opt correct";
-  if (o.chosen) return "opt chosen-wrong";
-  return "opt dim";
-}
-
-/** Options after answering, in the order shown, with tags, traps and explanations. */
-function AnsweredOptions({ options, kind }: { options: Feedback[]; kind: Kind }) {
-  return (
-    <ul className="options answered">
-      {options.map((o, i) => {
-        const tag = optionTag(o, kind);
-        return (
-          <li key={o.id} className={optionClass(o, kind)}>
-            <div className="opt-line">
-              <span className="mark" aria-hidden="true">
-                {o.correct ? "✓" : o.chosen ? "✗" : ""}
-              </span>
-              <span className="letter">{letter(i)}</span>
-              <span className="opt-text">
-                <InlineText text={o.text} />
-              </span>
-              {tag ? <span className={tag === "you missed this" ? "tag missed" : "tag"}>{tag}</span> : null}
-            </div>
-            {o.mistake && !o.chosen ? (
-              <p className="trap">
-                {o.on_list ? "Trap from your list: " : "Trap: "}
-                <InlineText text={o.mistake} />
-              </p>
-            ) : null}
-            <RichText text={o.explanation} className="expl" />
-          </li>
-        );
-      })}
-    </ul>
   );
 }
 
@@ -231,7 +191,11 @@ function QuestionView({ quizId, shown }: { quizId: number; shown: S["Shown"] }) 
           {q.topic} › {q.subtopic}
         </span>
         <span className="muted small">
-          {isCheck ? `Skill check · question ${shown.position} · up to ${shown.length}` : `question ${shown.position} of ${shown.length}`}
+          {isCheck
+            ? `Skill check · question ${shown.position} · up to ${shown.length}`
+            : shown.kind === "drill"
+              ? `Drill · question ${shown.position} of ${shown.length}`
+              : `question ${shown.position} of ${shown.length}`}
         </span>
         <Dots position={shown.position} length={shown.length} />
       </header>
@@ -408,7 +372,7 @@ function QuizSummary({ quizId }: { quizId: number }) {
   return (
     <article className="card summary-card">
       <h2>
-        {s.topic} {s.kind === "check" ? "skill check" : "quiz"} complete
+        {s.topic} {s.kind === "check" ? "skill check" : s.kind === "drill" ? "drill" : "quiz"} complete
       </h2>
       {s.kind === "check" ? <CheckResultView s={s} /> : null}
       {s.kind === "check" ? null : (

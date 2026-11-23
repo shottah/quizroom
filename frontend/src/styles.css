@@ -1164,6 +1164,22 @@ legend {
   margin-top: 0.5rem;
 }
 
+.strip-cell.voided {
+  color: var(--muted);
+  border-style: dashed;
+}
+
+.section-scores {
+  margin: 0.5rem 0;
+  padding-left: 1.1rem;
+  display: grid;
+  gap: 0.2rem;
+}
+
+.debrief {
+  margin: 0.75rem 0;
+}
+
 /* Topic page (UX pass) */
 
 .topic-top {
