@@ -17,18 +17,23 @@ func ReplySchema() ([]byte, error) {
 		return nil, err
 	}
 	nonNullLists(s)
-	q := s.Properties["questions"].Items
-	kinds := make([]any, len(ChatKinds))
-	for i, k := range ChatKinds {
-		kinds[i] = string(k)
+	fillEnums(s.Properties["questions"].Items, ChatKinds)
+	return json.Marshal(s)
+}
+
+// fillEnums sets the kind and code_lang enums of a question schema from the
+// Go constants.
+func fillEnums(q *jsonschema.Schema, kinds []Kind) {
+	enum := make([]any, len(kinds))
+	for i, k := range kinds {
+		enum[i] = string(k)
 	}
-	q.Properties["kind"].Enum = kinds
+	q.Properties["kind"].Enum = enum
 	langs := make([]any, len(CodeLangs))
 	for i, l := range CodeLangs {
 		langs[i] = l
 	}
 	q.Properties["code_lang"].Enum = langs
-	return json.Marshal(s)
 }
 
 func nonNullLists(s *jsonschema.Schema) {
