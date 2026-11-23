@@ -161,7 +161,8 @@ func mistakeContexts(topic string, subs []store.Subtopic, ms []store.Mistake, no
 // paperStart loads what every call of a paper job shares: the exam and its
 // topic, subtopics and mistakes, the earlier papers' stems, and the paper's
 // number, which is for wording only (StorePaper numbers the stored paper).
-// Known is what the calls' questions are checked against.
+// Known is what the calls' questions are checked against; its mistakes are
+// the topic's alone.
 func (w *Worker) paperStart(ctx context.Context, examID int64) (PaperCall, format.Known, error) {
 	var c PaperCall
 	var err error
@@ -198,7 +199,17 @@ func (w *Worker) paperStart(ctx context.Context, examID int64) (PaperCall, forma
 	}
 	c.Number = papers + 1
 	known, err := w.St.Known(ctx)
-	return c, known, err
+	if err != nil {
+		return c, format.Known{}, err
+	}
+	// A paper's questions are the topic's, so they're tagged only with the
+	// topic's mistakes: the ones the prompt lists. Another topic's would get
+	// a hit when a sitting picks the option.
+	known.Mistakes = map[string]bool{}
+	for _, m := range ms {
+		known.Mistakes[fmt.Sprintf("m%d", m.ID)] = true
+	}
+	return c, known, nil
 }
 
 // paper writes a whole exam paper. The rubric is split into parts, each part

@@ -3,10 +3,12 @@ package chat_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -165,6 +167,56 @@ func TestPaperJobWritesWholePaper(t *testing.T) {
 	if !strings.Contains(req.Prompt, "Write exactly 2 single-answer questions and 1 Choose-N question for this section.") ||
 		!strings.Contains(f.requests[1].Prompt, "Write exactly 2 single-answer questions for this section.") {
 		t.Fatalf("prompts:\n%s\n---\n%s", req.Prompt, f.requests[1].Prompt)
+	}
+}
+
+// A paper is the exam topic's, so its questions keep only that topic's
+// mistake tags: a tag naming another topic's mistake is cleared, or a submit
+// would record a hit on it.
+func TestPaperJobKeepsOnlyTheTopicsMistakeTags(t *testing.T) {
+	st := storetest.New(t)
+	ex := paperExam(t, st)
+	docker, _ := st.TopicBySlug(ctx, "docker")
+	k8s, _ := st.TopicBySlug(ctx, "kubernetes")
+	dockerMistakes, _ := st.Mistakes(ctx, docker.ID)
+	k8sMistakes, _ := st.Mistakes(ctx, k8s.ID)
+	if len(dockerMistakes) == 0 || len(k8sMistakes) == 0 {
+		t.Fatalf("seeded mistakes: %d in Docker, %d in Kubernetes", len(dockerMistakes), len(k8sMistakes))
+	}
+	own, other := dockerMistakes[0], k8sMistakes[0]
+	a := partA("one")
+	a[0].Options[1].Mistake = fmt.Sprintf("m%d", own.ID)
+	a[0].Options[2].Mistake = fmt.Sprintf("m%d", other.ID) // another topic's: cleared
+	f := newFakeRunner(t, paperJSON(t, a...), paperJSON(t, partB("one")...))
+	id := writePaper(t, st, ex)
+	if ok, err := worker(st, f).ProcessOne(ctx); !ok || err != nil {
+		t.Fatalf("ProcessOne = %v, %v", ok, err)
+	}
+	if job, _ := st.Job(ctx, id); job.Status != "done" || job.Result.Added != 5 {
+		t.Fatalf("job %+v", job)
+	}
+	if strings.Contains(f.requests[0].Prompt, fmt.Sprintf("- m%d ", other.ID)) {
+		t.Fatalf("the prompt lists another topic's mistake:\n%s", f.requests[0].Prompt)
+	}
+	papers, _ := st.ExamPapers(ctx, ex.ID)
+	qs, _ := st.PaperQuestions(ctx, papers[0].ID)
+	var tagged *store.Question
+	for i := range qs {
+		if qs[i].Stem == "one: A1?" {
+			tagged = &qs[i]
+		}
+	}
+	if tagged == nil {
+		t.Fatalf("no question one: A1? in %+v", qs)
+	}
+	if got := tagged.Options[1].MistakeID; got != own.ID {
+		t.Fatalf("the option tagged with the topic's mistake m%d carries m%d", own.ID, got)
+	}
+	if got := tagged.Options[2].MistakeID; got != 0 {
+		t.Fatalf("the option tagged with another topic's mistake m%d still carries m%d", other.ID, got)
+	}
+	if !slices.Equal(tagged.MistakeIDs, []int64{own.ID}) {
+		t.Fatalf("the question's tags %v, want only m%d", tagged.MistakeIDs, own.ID)
 	}
 }
 
