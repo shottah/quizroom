@@ -3,8 +3,13 @@ import { letter, plural } from "../hooks";
 export type Kind = "single" | "multi" | "choose";
 type Opt = { correct: boolean; chosen: boolean };
 
-/** The one-line verdict on an answer. Options are in the order shown. */
+/** The one-line verdict on an answer. Options are in the order shown. Nothing
+ * picked (a question left blank in a sitting) says so, with the key. */
 export function verdict(options: Opt[], kind: Kind): string {
+  if (!options.some((o) => o.chosen)) {
+    const letters = options.flatMap((o, i) => (o.correct ? [letter(i)] : []));
+    return `Not answered. The ${letters.length === 1 ? "answer is" : "answers are"} ${letterList(letters)}.`;
+  }
   if (kind === "single") {
     if (options.some((o) => o.chosen && o.correct)) return "Right.";
     const answer = options.findIndex((o) => o.correct);

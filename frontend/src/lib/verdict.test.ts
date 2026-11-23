@@ -45,6 +45,27 @@ describe("verdict", () => {
   });
 });
 
+describe("verdict · nothing picked (a blank answer in a sitting)", () => {
+  it("single: says it wasn't answered and names the answer", () => {
+    expect(verdict([o(false, false), o(false, false), o(true, false), o(false, false)], "single")).toBe(
+      "Not answered. The answer is C.",
+    );
+  });
+
+  it("choose: names the answers", () => {
+    expect(verdict([o(false, false), o(false, false), o(false, false), o(true, false), o(true, false)], "choose")).toBe(
+      "Not answered. The answers are D and E.",
+    );
+  });
+
+  it("pick-all: names the answers, or the one answer", () => {
+    expect(verdict([o(true, false), o(false, false), o(true, false), o(true, false)], "multi")).toBe(
+      "Not answered. The answers are A, C and D.",
+    );
+    expect(verdict([o(false, false), o(true, false), o(false, false)], "multi")).toBe("Not answered. The answer is B.");
+  });
+});
+
 describe("optionTag", () => {
   it("single: only the chosen option is tagged", () => {
     expect(optionTag(o(false, true), "single")).toBe("your answer");
