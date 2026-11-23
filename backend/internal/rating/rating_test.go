@@ -12,6 +12,14 @@ func near(t *testing.T, got, want float64) {
 	}
 }
 
+func TestChooseFloor(t *testing.T) {
+	near(t, ChooseFloor(5, 2), 0.1)
+	near(t, ChooseFloor(6, 3), 0.05)
+	near(t, ChooseFloor(6, 2), 1.0/15)
+	near(t, ChooseFloor(5, 0), 0)
+	near(t, ChooseFloor(5, 6), 0)
+}
+
 func TestPredictAtOwnLevelIs75(t *testing.T) {
 	for _, s := range []float64{1.5, 4.3, 5.5, 9} {
 		theta, b := ThetaFromSkill(s), DiffScale*(s-MidDifficulty)

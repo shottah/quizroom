@@ -220,6 +220,51 @@ func TestValidateDuplicates(t *testing.T) {
 	}
 }
 
+func chooseQ(options, correct int) Question {
+	q := good("which of these?")
+	q.Kind = Choose
+	q.Options = nil
+	for i := 0; i < options; i++ {
+		q.Options = append(q.Options, opt(string(rune('A'+i)), i < correct))
+	}
+	return q
+}
+
+func TestChooseShape(t *testing.T) {
+	subs := known().Subtopics
+	check := func(q Question) string { return checkQuestion(q, subs, PaperKinds, ReasonPaperKind) }
+	for _, c := range [][2]int{{5, 2}, {6, 3}} {
+		if got := check(chooseQ(c[0], c[1])); got != "" {
+			t.Errorf("choose %d/%d: %q", c[0], c[1], got)
+		}
+	}
+	for _, c := range [][2]int{{4, 2}, {6, 1}, {7, 3}} {
+		if got := check(chooseQ(c[0], c[1])); got != ReasonChoose {
+			t.Errorf("choose %d/%d: %q, want ReasonChoose", c[0], c[1], got)
+		}
+	}
+	m := chooseQ(5, 2)
+	m.Kind = Multi
+	if got := check(m); got != ReasonPaperKind {
+		t.Errorf("multi on a paper: %q", got)
+	}
+	e := chooseQ(5, 2)
+	e.Kind = "essay"
+	if got := check(e); got != ReasonFormat {
+		t.Errorf("essay: %q", got)
+	}
+}
+
+func TestChatRefusesChoose(t *testing.T) {
+	c := Validate(Reply{Reply: "ok", Questions: []Question{chooseQ(5, 2)}}, known())
+	if len(c.Questions) != 0 {
+		t.Fatalf("stored %d questions, want 0", len(c.Questions))
+	}
+	if len(c.Dropped) != 1 || c.Dropped[0].Reason != ReasonPaperOnly {
+		t.Fatalf("dropped = %+v, want one with ReasonPaperOnly", c.Dropped)
+	}
+}
+
 func TestStemKey(t *testing.T) {
 	if got := StemKey("  What  IS\ta Pod? "); got != "what is a pod?" {
 		t.Fatalf("StemKey = %q", got)

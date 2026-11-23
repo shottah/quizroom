@@ -8,6 +8,22 @@ import (
 	"testing"
 )
 
+func TestReplySchemaKinds(t *testing.T) {
+	raw, err := ReplySchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s map[string]any
+	if err := json.Unmarshal(raw, &s); err != nil {
+		t.Fatal(err)
+	}
+	items := s["properties"].(map[string]any)["questions"].(map[string]any)["items"].(map[string]any)
+	kind := items["properties"].(map[string]any)["kind"].(map[string]any)
+	if got := toStrings(kind["enum"]); !reflect.DeepEqual(got, []string{"single", "multi"}) {
+		t.Fatalf("kind enum = %v, want [single multi]", got)
+	}
+}
+
 func TestReplySchemaShape(t *testing.T) {
 	raw, err := ReplySchema()
 	if err != nil {

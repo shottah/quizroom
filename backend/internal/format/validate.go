@@ -2,6 +2,7 @@ package format
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -21,6 +22,9 @@ const (
 	ReasonFormat      = "doesn't match the format"
 	ReasonSingle      = "a single-answer question needs exactly 4 options and 1 correct"
 	ReasonMulti       = "a pick-all question needs 4–5 options with 2–3 correct"
+	ReasonChoose      = "a Choose-N question needs 5–6 options with 2–3 correct"
+	ReasonPaperOnly   = "Choose-N questions are written only for exam papers"
+	ReasonPaperKind   = "exam papers use single-answer and Choose-N questions"
 	ReasonSameOptions = "two options were the same"
 	ReasonBlank       = "an option was blank"
 	ReasonNoExpl      = "an option had no explanation"
@@ -117,7 +121,7 @@ func Validate(r Reply, k Known) Clean {
 
 	seen := map[string]map[string]bool{}
 	for _, q := range r.Questions {
-		reason := checkQuestion(q, subtopics)
+		reason := checkQuestion(q, subtopics, ChatKinds, ReasonPaperOnly)
 		key := StemKey(q.Stem)
 		if reason == "" && (k.StemKeys[q.Topic][key] || seen[q.Topic][key]) {
 			reason = ReasonDuplicate
@@ -165,9 +169,16 @@ func checkTopic(t NewTopic, k Known) string {
 	return ""
 }
 
-func checkQuestion(q Question, subtopics map[string]map[string]bool) string {
-	if q.Kind != Single && q.Kind != Multi {
+// checkQuestion returns why a question is dropped, or "" when it is fine.
+// Only the given kinds are allowed; a known kind outside them is dropped with
+// wrongKind, an unknown kind with ReasonFormat.
+func checkQuestion(q Question, subtopics map[string]map[string]bool, kinds []Kind, wrongKind string) string {
+	rules, known := q.Kind.Rules()
+	if !known {
 		return ReasonFormat
+	}
+	if !slices.Contains(kinds, q.Kind) {
+		return wrongKind
 	}
 	if !subtopics[q.Topic][q.Subtopic] {
 		return ReasonUnknown
@@ -205,15 +216,9 @@ func checkQuestion(q Question, subtopics map[string]map[string]bool) string {
 			correct++
 		}
 	}
-	switch q.Kind {
-	case Single:
-		if len(q.Options) != SingleOptions || correct != 1 {
-			return ReasonSingle
-		}
-	case Multi:
-		if len(q.Options) < 4 || len(q.Options) > 5 || correct < 2 || correct > 3 {
-			return ReasonMulti
-		}
+	if len(q.Options) < rules.MinOptions || len(q.Options) > rules.MaxOptions ||
+		correct < rules.MinCorrect || correct > rules.MaxCorrect {
+		return rules.Dropped
 	}
 
 	texts := map[string]bool{}

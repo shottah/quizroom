@@ -35,6 +35,19 @@ func GuessFloor(multi bool, nOptions int) float64 {
 	return 1 / float64(nOptions)
 }
 
+// ChooseFloor is the chance of a lucky guess on a Choose-N question: 1/C(n, k)
+// for k correct options among n. It is 0 when k < 1 or k > n.
+func ChooseFloor(n, k int) float64 {
+	if k < 1 || k > n {
+		return 0
+	}
+	c := 1.0
+	for i := 1; i <= k; i++ {
+		c = c * float64(n-k+i) / float64(i)
+	}
+	return 1 / c
+}
+
 // KLearner is the learner's step size after n answers in a topic.
 func KLearner(n int) float64 {
 	return math.Max(0.2, 0.8/(1+0.05*float64(n)))

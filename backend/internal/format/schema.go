@@ -18,7 +18,11 @@ func ReplySchema() ([]byte, error) {
 	}
 	nonNullLists(s)
 	q := s.Properties["questions"].Items
-	q.Properties["kind"].Enum = []any{string(Single), string(Multi)}
+	kinds := make([]any, len(ChatKinds))
+	for i, k := range ChatKinds {
+		kinds[i] = string(k)
+	}
+	q.Properties["kind"].Enum = kinds
 	langs := make([]any, len(CodeLangs))
 	for i, l := range CodeLangs {
 		langs[i] = l

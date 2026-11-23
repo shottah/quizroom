@@ -9,6 +9,7 @@ type Kind string
 const (
 	Single Kind = "single" // four options, one correct
 	Multi  Kind = "multi"  // "pick all that apply": 4–5 options, 2–3 correct
+	Choose Kind = "choose" // "Choose N": 5–6 options, 2–3 correct, the stem says how many; exam papers only
 )
 
 // CodeLangs are the languages a question's code snippet may be in.
