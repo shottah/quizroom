@@ -197,6 +197,15 @@ func (s *Store) ApplyReply(ctx context.Context, jobID int64, c format.Clean, at 
 				return err
 			}
 		}
+		if e := c.Exam; e != nil {
+			d, err := applyExam(ctx, tx, *e, c.ReplaceExam)
+			if err != nil {
+				return err
+			}
+			if d != nil {
+				dropped = append(dropped, *d)
+			}
+		}
 
 		type key struct{ topic, sub string }
 		ids := map[key][2]int64{} // → topic ID, subtopic ID

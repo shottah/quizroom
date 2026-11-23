@@ -22,6 +22,7 @@ type Reply struct {
 	Questions   []Question   `json:"questions" jsonschema:"new questions; empty when the message didn't ask for any"`
 	NewMistakes []NewMistake `json:"new_mistakes" jsonschema:"mistakes not on the list yet: ones you tag wrong options with, or ones the learner says they make"`
 	NewTopics   []NewTopic   `json:"new_topics" jsonschema:"at most one new topic, only when the learner asks for a topic that doesn't exist"`
+	NewExams    []NewExam    `json:"new_exams" jsonschema:"at most one exam, only when the learner asks to set one up or correct one"`
 }
 
 // Question is one multiple-choice question as Claude writes it.
@@ -59,7 +60,7 @@ type NewTopic struct {
 	Slug            string        `json:"slug" jsonschema:"lowercase slug, e.g. terraform"`
 	Name            string        `json:"name" jsonschema:"display name, e.g. Terraform"`
 	Description     string        `json:"description" jsonschema:"one short sentence"`
-	Subtopics       []NewSubtopic `json:"subtopics" jsonschema:"5-10 subtopics"`
+	Subtopics       []NewSubtopic `json:"subtopics" jsonschema:"5-10 subtopics (for an exam's topic: one per exam objective, at most 15)"`
 	ConfusionGroups []string      `json:"confusion_groups" jsonschema:"groups of easily confused ideas, one string per group"`
 }
 

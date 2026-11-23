@@ -116,6 +116,8 @@ type callResult struct {
 	dropped  []format.Dropped
 	topic    *format.NewTopic
 	mistakes []format.NewMistake
+	exam     *format.NewExam // the exam stored by this call, if any
+	replaced bool            // exam corrected an existing rubric
 	cost     float64
 }
 
@@ -206,8 +208,18 @@ func (w *Worker) call(ctx context.Context, job *store.Job, history []store.ChatM
 	if err != nil {
 		return callResult{}, err
 	}
-	return callResult{reply: strings.TrimSpace(clean.Reply), added: added, dropped: append(clean.Dropped, dropped...),
-		topic: clean.Topic, mistakes: clean.Mistakes, cost: cost}, nil
+	res := callResult{reply: strings.TrimSpace(clean.Reply), added: added, dropped: append(clean.Dropped, dropped...),
+		topic: clean.Topic, mistakes: clean.Mistakes, cost: cost}
+	if e := clean.Exam; e != nil {
+		stored := true
+		for _, d := range dropped {
+			stored = stored && d.What != "exam: "+e.Code
+		}
+		if stored {
+			res.exam, res.replaced = e, clean.ReplaceExam != 0
+		}
+	}
+	return res, nil
 }
 
 func (w *Worker) compose(ctx context.Context, results []callResult, secondErr error) (string, store.JobResult, error) {
@@ -216,9 +228,10 @@ func (w *Worker) compose(ctx context.Context, results []callResult, secondErr er
 		return "", store.JobResult{}, err
 	}
 	topics := map[int64]string{}
+	topicBySlug := map[string]string{}
 	subtopics := map[int64]string{}
 	for _, t := range tops {
-		topics[t.ID] = t.Name
+		topics[t.ID], topicBySlug[t.Slug] = t.Name, t.Name
 		subs, err := w.St.Subtopics(ctx, t.ID)
 		if err != nil {
 			return "", store.JobResult{}, err
@@ -237,6 +250,17 @@ func (w *Worker) compose(ctx context.Context, results []callResult, secondErr er
 		}
 		if r.topic != nil {
 			lines = append(lines, fmt.Sprintf("Created topic %s with %d subtopics.", r.topic.Name, len(r.topic.Subtopics)))
+		}
+		if e := r.exam; e != nil {
+			n := 0
+			for _, sec := range e.Sections {
+				n += sec.Questions
+			}
+			if r.replaced {
+				lines = append(lines, fmt.Sprintf("Updated the %s rubric: %d sections, %d questions a paper.", e.Code, len(e.Sections), n))
+			} else {
+				lines = append(lines, fmt.Sprintf("Set up exam %s in %s: %d sections, %d questions a paper.", e.Code, topicBySlug[e.Topic], len(e.Sections), n))
+			}
 		}
 		for _, m := range r.mistakes {
 			if m.FromUser {

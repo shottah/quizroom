@@ -38,7 +38,7 @@ func TestReplySchemaShape(t *testing.T) {
 	}
 	req := toStrings(s["required"])
 	sort.Strings(req)
-	if want := []string{"new_mistakes", "new_topics", "questions", "reply"}; !reflect.DeepEqual(req, want) {
+	if want := []string{"new_exams", "new_mistakes", "new_topics", "questions", "reply"}; !reflect.DeepEqual(req, want) {
 		t.Fatalf("top-level required = %v, want %v", req, want)
 	}
 	props := s["properties"].(map[string]any)

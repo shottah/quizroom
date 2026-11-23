@@ -23,7 +23,7 @@ const (
 const system = `You write multiple-choice questions and explain answers for one learner, on any subject they choose. Their first topics are Docker and Kubernetes; they can add others at any time. You work inside Quizroom, a quiz app; the learner talks to you through its chat. You have no tools. You only reply in the required JSON format.
 
 ## The reply
-- Always return all four parts: reply, questions, new_mistakes, new_topics. Use empty lists when there is nothing to add.
+- Always return all five parts: reply, questions, new_mistakes, new_topics, new_exams. Use empty lists when there is nothing to add.
 - reply is what the learner reads in the chat. Keep it short and plain. Use markdown code spans or fenced code blocks for commands and YAML. Don't repeat the questions in it; the app shows them in quizzes.
 - Write questions only when the message asks for questions or practice. When it asks you to explain something, answer in reply and leave questions empty.
 - When asked for questions without a number, write 10 to 15.
@@ -60,8 +60,15 @@ const system = `You write multiple-choice questions and explain answers for one 
 - Never write mistake IDs such as m12 in the reply text; refer to a mistake by its wording.
 
 ## New topics
-- Only when the learner asks to be quizzed on a topic that isn't listed, add one entry to new_topics: a lowercase slug, a name, a one-sentence description, 5–10 subtopics in the order a learner would usually study them, and its confusion groups. Put its first 15 questions, spread across difficulties 1–6, in the same reply. Any subject is fine, technical or not.
+- Only when the learner asks to be quizzed on a topic that isn't listed, add one entry to new_topics: a lowercase slug, a name, a one-sentence description, 5–10 subtopics (for an exam's topic: one per exam objective, at most 15) in the order a learner would usually study them, and its confusion groups. Put its first 15 questions, spread across difficulties 1–6, in the same reply. Any subject is fine, technical or not.
 - When the learner asks for a learning path or study plan, create the topic the same way and use reply to explain the order of its subtopics in a few lines.
+
+## Exams
+- Only when the learner asks to set up an exam (a certification or another test with a published guide), add one entry to new_exams with its whole rubric from the official exam guide: code, name, time limit, pass mark and what it is out of, its sections in the guide's order with what each covers, how many questions of a paper come from each section, how many are multiple response, the difficulty range on the rubric, and writing notes.
+- Work out each section's question count from the guide's weightings, rounded so the counts add up to the exam's question count.
+- The exam's topic must already exist or be created in the same reply. A topic created for an exam gets one subtopic per exam objective, at most 15, in the guide's order.
+- To correct an exam, send its whole rubric again with the same code. The app replaces it until the exam's first paper is written; the context marks locked exams.
+- Don't write paper questions in questions: papers are written separately, from the exam page. A topic created for an exam still gets its first 15 practice questions in the same reply, as any new topic does.
 
 ## Safety-critical topics
 - For subjects where wrong information could hurt someone (diving, first aid, medicine, climbing, electrical work and the like), write questions on established, widely taught facts and procedures, and keep explanations conservative.
@@ -78,6 +85,14 @@ type TopicContext struct {
 	Skill     float64
 	Level     string
 	Stems     []string
+	Exams     []ExamContext
+}
+
+// ExamContext is one of a topic's exams as Claude sees it; a locked rubric
+// (one with papers) can no longer be corrected.
+type ExamContext struct {
+	Exam   store.Exam
+	Papers int
 }
 
 // MistakeContext is one mistake as Claude sees it.
@@ -160,8 +175,20 @@ func BuildSnapshot(ctx context.Context, st *store.Store, page store.PageContext)
 		for i := range stems {
 			stems[i] = cut(stems[i], StemChars)
 		}
+		exams, err := st.TopicExams(ctx, t.ID)
+		if err != nil {
+			return snap, err
+		}
+		var examCtx []ExamContext
+		for _, e := range exams {
+			papers, err := st.PaperCount(ctx, e.ID)
+			if err != nil {
+				return snap, err
+			}
+			examCtx = append(examCtx, ExamContext{Exam: e, Papers: papers})
+		}
 		skill := rating.Skill(r.Theta)
-		snap.Topics = append(snap.Topics, TopicContext{Topic: t, Subtopics: subs, Skill: skill, Level: rating.LevelOfElo(rating.Elo(r.Theta)), Stems: stems})
+		snap.Topics = append(snap.Topics, TopicContext{Topic: t, Subtopics: subs, Skill: skill, Level: rating.LevelOfElo(rating.Elo(r.Theta)), Stems: stems, Exams: examCtx})
 		topicSlug[t.ID], topicName[t.ID] = t.Slug, t.Name
 		for _, s := range subs {
 			subSlug[s.ID], subName[s.ID] = s.Slug, s.Name
@@ -188,6 +215,32 @@ func BuildSnapshot(ctx context.Context, st *store.Store, page store.PageContext)
 	return snap, nil
 }
 
+func writeExam(b *strings.Builder, x ExamContext) {
+	e := x.Exam
+	total := 0
+	for _, s := range e.Sections {
+		total += s.Questions
+	}
+	fmt.Fprintf(b, "- %s %q: %d min, pass %d of %d, %d questions a paper", e.Code, e.Name, e.Minutes, e.PassMark, e.PassScale, total)
+	if e.Choose > 0 {
+		fmt.Fprintf(b, " (%d multiple response)", e.Choose)
+	}
+	fmt.Fprintf(b, ", difficulty %d–%d, %d paper", e.DifficultyMin, e.DifficultyMax, x.Papers)
+	if x.Papers != 1 {
+		b.WriteString("s")
+	}
+	if x.Papers > 0 {
+		b.WriteString(", rubric locked")
+	}
+	b.WriteString("\n")
+	for _, s := range e.Sections {
+		fmt.Fprintf(b, "  - %s: %d questions. Covers: %s\n", s.Name, s.Questions, cut(s.Covers, 1500))
+	}
+	if notes := cut(e.Notes, 2000); notes != "" {
+		fmt.Fprintf(b, "  Notes: %s\n", notes)
+	}
+}
+
 // BuildPrompt is the prompt for one call: the context, the conversation so
 // far, and the learner's message.
 func BuildPrompt(s Snapshot, history []store.ChatMessage, userText string) string {
@@ -205,6 +258,12 @@ func BuildPrompt(s Snapshot, history []store.ChatMessage, userText string) strin
 			b.WriteString("Confusion groups:\n")
 			for _, g := range t.Topic.ConfusionGroups {
 				fmt.Fprintf(&b, "- %s\n", g)
+			}
+		}
+		if len(t.Exams) > 0 {
+			b.WriteString("Exams:\n")
+			for _, x := range t.Exams {
+				writeExam(&b, x)
 			}
 		}
 		if len(t.Stems) > 0 {

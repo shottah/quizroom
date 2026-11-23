@@ -127,6 +127,10 @@ func (s *Store) Known(ctx context.Context) (format.Known, error) {
 		return k, err
 	}
 
+	if k.Exams, err = s.knownExams(ctx); err != nil {
+		return k, err
+	}
+
 	rows, err = s.pool.Query(ctx, `SELECT t.slug, q.stem_key FROM questions q JOIN topics t ON t.id = q.topic_id`)
 	if err != nil {
 		return k, err

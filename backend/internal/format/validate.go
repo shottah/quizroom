@@ -45,24 +45,28 @@ var (
 
 // Known is what already exists, for checking references.
 type Known struct {
-	Subtopics map[string]map[string]bool // topic slug → subtopic slugs
-	Mistakes  map[string]bool            // refs like "m12"
-	StemKeys  map[string]map[string]bool // topic slug → StemKey of existing stems
+	Subtopics map[string]map[string]bool      // topic slug → subtopic slugs
+	Mistakes  map[string]bool                 // refs like "m12"
+	StemKeys  map[string]map[string]bool      // topic slug → StemKey of existing stems
+	Exams     map[string]map[string]KnownExam // topic slug → lowercased exam code → exam
 }
 
 // Dropped records something Claude sent that wasn't stored, and why.
 type Dropped struct {
-	What   string // "question: <stem>", "mistake: <belief>" or "topic: <slug>"
+	What   string // "question: <stem>", "mistake: <belief>", "topic: <slug>" or "exam: <code>"
 	Reason string
 }
 
 // Clean is a reply after the checks: only what may be stored.
 type Clean struct {
-	Reply     string
-	Topic     *NewTopic
-	Mistakes  []NewMistake
-	Questions []Question
-	Dropped   []Dropped
+	Reply string
+	Topic *NewTopic
+	Exam  *NewExam
+	// ReplaceExam is the stored exam Exam corrects; 0 for a new exam.
+	ReplaceExam int64
+	Mistakes    []NewMistake
+	Questions   []Question
+	Dropped     []Dropped
 }
 
 // StemKey normalizes a stem for duplicate checks.
@@ -106,6 +110,21 @@ func Validate(r Reply, k Known) Clean {
 			subs[s.Slug] = true
 		}
 		subtopics[t.Slug] = subs
+	}
+
+	for i, e := range r.NewExams {
+		what := "exam: " + e.Code
+		if i > 0 {
+			c.Dropped = append(c.Dropped, Dropped{what, ReasonOneExam})
+			continue
+		}
+		reason, replace := checkExam(e, subtopics, k)
+		if reason != "" {
+			c.Dropped = append(c.Dropped, Dropped{what, reason})
+			continue
+		}
+		exam := e
+		c.Exam, c.ReplaceExam = &exam, replace
 	}
 
 	newKeys := map[string]bool{}

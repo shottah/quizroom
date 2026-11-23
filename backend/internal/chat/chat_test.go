@@ -570,3 +570,83 @@ func TestPromptKeepsTheScaleInternal(t *testing.T) {
 		}
 	}
 }
+
+func examReplyIn(topic string) format.Reply {
+	r := reply("Set it up.")
+	r.NewExams = []format.NewExam{{Topic: topic, Code: "EX-100", Name: "Example Certification", Minutes: 130, PassMark: 720, PassScale: 1000,
+		Choose: 10, DifficultyMin: 4, DifficultyMax: 8, Notes: "Scenario questions.",
+		Sections: []format.NewExamSection{{Name: "Section A", Questions: 5, Covers: "Images"}, {Name: "Section B", Questions: 5, Covers: "Compose"}}}}
+	return r
+}
+
+func TestBuildPromptListsExams(t *testing.T) {
+	st, url := storetest.Open(t)
+	rubric := format.NewExam{Topic: "docker", Code: "EX-100", Name: "Example Certification", Minutes: 130, PassMark: 720, PassScale: 1000,
+		Choose: 10, DifficultyMin: 4, DifficultyMax: 8, Notes: "Scenario questions.",
+		Sections: []format.NewExamSection{{Name: "Section A", Questions: 19, Covers: "Images and layers"}, {Name: "Section B", Questions: 46, Covers: "Compose"}}}
+	if _, _, err := st.ApplyReply(ctx, 0, format.Clean{Exam: &rubric}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	prompt := func() string {
+		snap, err := chat.BuildSnapshot(ctx, st, store.PageContext{Page: "home"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return chat.BuildPrompt(snap, nil, "hi")
+	}
+	unlocked := `Exams:
+- EX-100 "Example Certification": 130 min, pass 720 of 1000, 65 questions a paper (10 multiple response), difficulty 4–8, 0 papers
+  - Section A: 19 questions. Covers: Images and layers
+  - Section B: 46 questions. Covers: Compose
+  Notes: Scenario questions.
+`
+	if p := prompt(); !strings.Contains(p, unlocked) || strings.Contains(p, "rubric locked") {
+		t.Fatalf("prompt:\n%s", p)
+	}
+
+	docker, _ := st.TopicBySlug(ctx, "docker")
+	exams, _ := st.TopicExams(ctx, docker.ID)
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	if _, err := conn.Exec(ctx, `INSERT INTO papers (exam_id, number) VALUES ($1, 1)`, exams[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	want := `- EX-100 "Example Certification": 130 min, pass 720 of 1000, 65 questions a paper (10 multiple response), difficulty 4–8, 1 paper, rubric locked`
+	if p := prompt(); !strings.Contains(p, want) {
+		t.Fatalf("prompt:\n%s", p)
+	}
+}
+
+func TestSystemPromptExamRules(t *testing.T) {
+	for _, want := range []string{"all five parts", "new_exams", "one subtopic per exam objective, at most 15", "Don't write paper questions"} {
+		if !strings.Contains(chat.System(), want) {
+			t.Fatalf("system prompt is missing %q", want)
+		}
+	}
+}
+
+func TestWorkerSetsUpExam(t *testing.T) {
+	st := storetest.New(t)
+	f := newFakeRunner(t, claudeJSON(t, examReplyIn("docker")))
+	_, _ = (&chat.Service{St: st}).Send(ctx, "set up exam EX-100", store.PageContext{Page: "home"})
+	if ok, err := worker(st, f).ProcessOne(ctx); !ok || err != nil {
+		t.Fatalf("ProcessOne = %v, %v", ok, err)
+	}
+	if got := lastMessage(t, st); !strings.HasSuffix(got, "Set up exam EX-100 in Docker: 2 sections, 10 questions a paper.") {
+		t.Fatalf("assistant message %q", got)
+	}
+
+	// The same code again, before any paper, corrects the rubric.
+	fix := examReplyIn("docker")
+	fix.NewExams[0].Sections = fix.NewExams[0].Sections[:1]
+	fix.NewExams[0].Choose = 0
+	f = newFakeRunner(t, claudeJSON(t, fix))
+	_, _ = (&chat.Service{St: st}).Send(ctx, "fix the sections", store.PageContext{Page: "home"})
+	_, _ = worker(st, f).ProcessOne(ctx)
+	if got := lastMessage(t, st); !strings.HasSuffix(got, "Updated the EX-100 rubric: 1 sections, 5 questions a paper.") {
+		t.Fatalf("assistant message %q", got)
+	}
+}
