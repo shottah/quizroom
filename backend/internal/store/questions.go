@@ -31,13 +31,14 @@ func scanQuestion(row interface{ Scan(...any) error }, extra ...any) (Question, 
 }
 
 // Eligible lists a topic's active questions that may be shown at `now`: not
-// shown within picker.RepeatWindow and not already in quiz quizID (0 = none).
+// seen within picker.RepeatWindow, in a quiz or a submitted sitting, and not
+// already in quiz quizID (0 = none).
 func (s *Store) Eligible(ctx context.Context, topicID, quizID int64, now time.Time) ([]EligibleQuestion, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+questionCols+`,
-			NOT EXISTS (SELECT 1 FROM answers a WHERE a.question_id = questions.id)
+			NOT EXISTS (SELECT 1 FROM question_seen v WHERE v.question_id = questions.id)
 		FROM questions
 		WHERE topic_id = $1 AND status = 'active'
-		  AND NOT EXISTS (SELECT 1 FROM answers a WHERE a.question_id = questions.id AND a.shown_at > $3)
+		  AND NOT EXISTS (SELECT 1 FROM question_seen v WHERE v.question_id = questions.id AND v.seen_at > $3)
 		  AND NOT EXISTS (SELECT 1 FROM answers a WHERE a.question_id = questions.id AND a.quiz_id = $2)
 		ORDER BY id`, topicID, quizID, now.Add(-picker.RepeatWindow))
 	if err != nil {
@@ -57,15 +58,16 @@ func (s *Store) Eligible(ctx context.Context, topicID, quizID int64, now time.Ti
 	return out, rows.Err()
 }
 
-// BackAt is when the topic's first resting question (shown within the
-// repeat window) can be shown again, or nil when none is resting.
+// BackAt is when the topic's first resting question (seen within the repeat
+// window, in a quiz or a submitted sitting) can be shown again, or nil when
+// none is resting.
 func (s *Store) BackAt(ctx context.Context, topicID int64, now time.Time) (*time.Time, error) {
 	var last *time.Time
 	err := s.pool.QueryRow(ctx, `SELECT min(last) FROM (
-			SELECT max(a.shown_at) AS last FROM answers a JOIN questions q ON q.id = a.question_id
+			SELECT max(v.seen_at) AS last FROM question_seen v JOIN questions q ON q.id = v.question_id
 			WHERE q.topic_id = $1 AND q.status = 'active'
-			GROUP BY a.question_id
-			HAVING max(a.shown_at) > $2) rest`, topicID, now.Add(-picker.RepeatWindow)).Scan(&last)
+			GROUP BY v.question_id
+			HAVING max(v.seen_at) > $2) rest`, topicID, now.Add(-picker.RepeatWindow)).Scan(&last)
 	if err != nil || last == nil {
 		return nil, err
 	}

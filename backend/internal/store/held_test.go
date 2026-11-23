@@ -3,6 +3,7 @@ package store_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -100,6 +101,9 @@ func TestHeldQuestionsStayOutOfPractice(t *testing.T) {
 		}
 		held[q.Stem] = true
 	}
+	// A held question shown an hour ago still isn't resting: it isn't in the
+	// bank at all, so BackAt below must leave it out.
+	show(t, st, newQuiz(t, st, docker.ID, now.Add(-time.Hour)), qs[0].ID, 1, now.Add(-time.Hour))
 
 	el, err := st.Eligible(ctx, docker.ID, 0, now)
 	if err != nil || len(el) != 5 {

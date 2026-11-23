@@ -513,10 +513,17 @@ func (s *Service) Answer(ctx context.Context, quizID int64, position int, chosen
 
 // feedback is a's options in the order they were shown, with what each meant.
 func feedback(q store.Question, a store.Answer, ms map[int64]store.Mistake) []OptionFeedback {
-	out := make([]OptionFeedback, 0, len(a.OptionOrder))
-	for _, i := range a.OptionOrder {
+	return Feedback(q, a.OptionOrder, a.Chosen, ms)
+}
+
+// Feedback is q's options in the order they were shown, with what each meant:
+// right or wrong, whether the learner chose it, its explanation, and the
+// mistake a wrong option stands for, from ms.
+func Feedback(q store.Question, order, chosen []int, ms map[int64]store.Mistake) []OptionFeedback {
+	out := make([]OptionFeedback, 0, len(order))
+	for _, i := range order {
 		o := q.Options[i]
-		fb := OptionFeedback{ID: i, Text: o.Text, Correct: o.Correct, Chosen: slices.Contains(a.Chosen, i), Explanation: o.Explanation}
+		fb := OptionFeedback{ID: i, Text: o.Text, Correct: o.Correct, Chosen: slices.Contains(chosen, i), Explanation: o.Explanation}
 		if m, ok := ms[o.MistakeID]; ok && !o.Correct {
 			fb.Mistake, fb.OnList = m.Belief, m.Status != string(mistakes.Watching)
 		}

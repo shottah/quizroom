@@ -110,6 +110,13 @@ func (s *Store) StorePaper(ctx context.Context, examID, jobID int64, qs []PaperQ
 	return number, nil
 }
 
+// Paper returns one paper, or ErrNotFound.
+func (s *Store) Paper(ctx context.Context, id int64) (Paper, error) {
+	var p Paper
+	err := s.pool.QueryRow(ctx, `SELECT id, exam_id, number, created_at FROM papers WHERE id = $1`, id).Scan(&p.ID, &p.ExamID, &p.Number, &p.CreatedAt)
+	return p, notFound(err)
+}
+
 // ExamPapers lists an exam's papers by number.
 func (s *Store) ExamPapers(ctx context.Context, examID int64) ([]Paper, error) {
 	rows, err := s.pool.Query(ctx, `SELECT id, exam_id, number, created_at FROM papers WHERE exam_id = $1 ORDER BY number`, examID)
