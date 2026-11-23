@@ -6,6 +6,7 @@ import {
   msLeft,
   reviewCounts,
   rubricLine,
+  rubricNote,
   scoreLine,
   sectionScore,
   usedText,
@@ -56,6 +57,17 @@ describe("rubricLine", () => {
   });
   it("leaves the multiple-response count out when there are none", () => {
     expect(rubricLine(90, 50, 0)).toBe("90 minutes · 50 questions");
+  });
+});
+
+describe("rubricNote", () => {
+  it("says the rubric can still change before Paper 1 is written", () => {
+    expect(rubricNote(false, false)).toBe("You can still change this rubric in the chat until Paper 1 is written.");
+  });
+  it("says nothing while Paper 1 is being written, or once a paper exists", () => {
+    expect(rubricNote(false, true)).toBe("");
+    expect(rubricNote(true, false)).toBe("");
+    expect(rubricNote(true, true)).toBe("");
   });
 });
 

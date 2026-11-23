@@ -5,7 +5,7 @@ import { useChat, useSetChatPage } from "../chatContext";
 import { RichText } from "../components/RichText";
 import { useStatus } from "../hooks";
 import { dateText } from "../lib/due";
-import { clock, guideLine, rubricLine, voidedText } from "../lib/exam";
+import { clock, guideLine, rubricLine, rubricNote, voidedText } from "../lib/exam";
 import { go } from "../router";
 
 function SittingRow({ s, open, now }: { s: S["SittingBrief"]; open: S["OpenSitting"]; now: number }) {
@@ -78,6 +78,7 @@ export function ExamPage({ id }: { id: number }) {
   const sections = e.sections ?? [];
   const open = e.open;
   const writing = e.writing || write.isPending || pendingJob !== null;
+  const note = rubricNote(e.locked, writing);
 
   return (
     <main className="page">
@@ -114,7 +115,7 @@ export function ExamPage({ id }: { id: number }) {
           </tbody>
         </table>
         {e.notes ? <RichText text={e.notes} /> : null}
-        {!e.locked ? <p className="note">You can still change this rubric in the chat until Paper 1 is written.</p> : null}
+        {note ? <p className="note">{note}</p> : null}
       </section>
 
       <section className="card">

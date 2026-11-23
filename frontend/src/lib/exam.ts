@@ -34,6 +34,12 @@ export function rubricLine(minutes: number, length: number, choose: number): str
   return choose > 0 ? `${line} (${choose} multiple response)` : line;
 }
 
+/** The note under an exam's rubric, or "" for none: none once a paper
+ * exists, nor while Paper 1 is being written. */
+export function rubricNote(locked: boolean, writing: boolean): string {
+  return locked || writing ? "" : "You can still change this rubric in the chat until Paper 1 is written.";
+}
+
 export function guideLine(passMark: number, passScale: number): string {
   if (passScale === 100) return `pass mark ${passMark}%`;
   return `pass mark ${passMark} scaled (≈${Math.round((passMark / passScale) * 100)}% raw)`;
