@@ -757,6 +757,12 @@ func TestCallStats(t *testing.T) {
 	if s, d, n := chat.CallStats(`{"num_turns":4,"permission_denials":[{}],"usage":{"server_tool_use":{"web_search_requests":3}}}`); s != 3 || d != 1 || n != 4 {
 		t.Fatalf("got %d searches, %d denials, %d turns; want 3, 1, 4", s, d, n)
 	}
+	// CLI 2.1.327 reports searches per model, in modelUsage.
+	modelUsage := `{"num_turns":6,"permission_denials":[],"usage":{"server_tool_use":{"web_search_requests":0}},` +
+		`"modelUsage":{"model-a":{"webSearchRequests":3,"costUSD":0.1},"model-b":{"webSearchRequests":1}}}`
+	if s, d, n := chat.CallStats(modelUsage); s != 4 || d != 0 || n != 6 {
+		t.Fatalf("got %d searches, %d denials, %d turns; want 4, 0, 6", s, d, n)
+	}
 	if s, d, n := chat.CallStats(`{}`); s != 0 || d != 0 || n != 0 {
 		t.Fatalf("got %d searches, %d denials, %d turns; want zeros", s, d, n)
 	}
