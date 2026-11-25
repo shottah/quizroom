@@ -1,12 +1,15 @@
 package chat_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -15,16 +18,18 @@ import (
 	"quizroom/internal/chat"
 	"quizroom/internal/format"
 	"quizroom/internal/guide"
+	"quizroom/internal/runner"
 	"quizroom/internal/store"
 	"quizroom/internal/store/storetest"
 )
 
 // fakeGuides stands in for the guide reader: Allowed checks a real site list,
-// and Read returns a fixed result.
+// and Read runs onRead, when set, then returns a fixed result.
 type fakeGuides struct {
 	sites  guide.Sites
 	result guide.Result
 	err    error
+	onRead func()   // what happens while the guide is being read
 	reads  []string // guide URLs Read was asked for
 	exams  []string // the exam page URLs Read was given with them
 }
@@ -42,6 +47,9 @@ func (f *fakeGuides) SiteList() []string { return f.sites.List() }
 func (f *fakeGuides) Read(_ context.Context, _, g, e string) (guide.Result, error) {
 	f.reads = append(f.reads, g)
 	f.exams = append(f.exams, e)
+	if f.onRead != nil {
+		f.onRead()
+	}
 	return f.result, f.err
 }
 
@@ -113,14 +121,27 @@ func queueSetup(t *testing.T, st *store.Store, r store.SetupRequest) int64 {
 	return id
 }
 
-// runSetup processes the next job with a worker that reads guides with g.
-func runSetup(t *testing.T, st *store.Store, f *fakeRunner, g chat.GuideReader) {
+// runSetup processes the next job with a worker that reads guides with g, and
+// returns what it logged, which stays out of the test output.
+func runSetup(t *testing.T, st *store.Store, f *fakeRunner, g chat.GuideReader) string {
 	t.Helper()
+	var logged bytes.Buffer
+	out, flags := log.Writer(), log.Flags()
+	log.SetOutput(&logged)
+	log.SetFlags(0)
+	t.Cleanup(func() { log.SetOutput(out); log.SetFlags(flags) })
 	w := &chat.Worker{St: st, Runner: &chat.Client{BaseURL: f.srv.URL}, Guides: g, Sleep: func(time.Duration) {}}
 	if ok, err := w.ProcessOne(ctx); !ok || err != nil {
 		t.Fatalf("ProcessOne = %v, %v", ok, err)
 	}
+	return logged.String()
 }
+
+// callTime is the time in a setup call's log line, which varies.
+var callTime = regexp.MustCompile(`(?m)^(setup .+ (?:find|build): )[^,]*,`)
+
+// statsLines is what a setup job logged, with each call's time shown as 0s.
+func statsLines(logged string) string { return callTime.ReplaceAllString(logged, "${1}0s,") }
 
 // lockedExam sets up EX-100 in Docker and writes its first paper, which locks
 // its rubric.
@@ -165,10 +186,15 @@ func TestSetupJobSetsUpExam(t *testing.T) {
 	f := newFakeRunner(t, findJSON(t, findReply()), setupJSON(t, setupReply()))
 	g := newGuides(guideResult())
 	id := queueSetup(t, st, setupRequest())
-	runSetup(t, st, f, g)
+	logged := runSetup(t, st, f, g)
 
 	if len(f.requests) != 2 || !f.requests[0].Web || f.requests[1].Web {
 		t.Fatalf("runner calls %+v", f.requests)
+	}
+	// Each call logs its time, searches, permission denials, turns and cost.
+	if want := "setup EX-100 find: 0s, 0 searches, 0 permission denials, 0 turns, $0.0200\n" +
+		"setup EX-100 build: 0s, 0 searches, 0 permission denials, 0 turns, $0.0200\n"; statsLines(logged) != want {
+		t.Fatalf("logged %q, want %q", logged, want)
 	}
 	for i, want := range []struct{ system, field string }{{chat.FindSystem(), `"guide_url"`}, {chat.SetupSystem(), `"guide_line"`}} {
 		r := f.requests[i]
@@ -537,6 +563,83 @@ func TestSetupJobRenamed(t *testing.T) {
 	}
 }
 
+// A guide page with no title is "the official guide", where it's stored and in
+// the finish message.
+func TestSetupJobUntitledGuide(t *testing.T) {
+	st := storetest.New(t)
+	res := guideResult()
+	res.Guide.Title = ""
+	queueSetup(t, st, setupRequest())
+	runSetup(t, st, newFakeRunner(t, findJSON(t, findReply()), setupJSON(t, setupReply())), newGuides(res))
+	want := "Set up exam EX-100 in Docker: 2 sections, 36 questions a paper.\n" +
+		"From the official guide on docs.aws.amazon.com, version 1.1 (October 29, 2026).\n" +
+		"Not in the guide, so Claude chose: 10 multiple-response questions, difficulty 4–8."
+	if got := lastMessage(t, st); got != want {
+		t.Fatalf("assistant message %q, want %q", got, want)
+	}
+	if exams := examsIn(t, st, "docker"); len(exams) != 1 || exams[0].Guide == nil || exams[0].Guide.Title != "the official guide" {
+		t.Fatalf("exams %+v", exams)
+	}
+}
+
+// When the guide's code isn't the one asked for and its exam has papers, Retry
+// can't help: the job finishes, and nothing is stored.
+func TestSetupJobRenamedToLockedExam(t *testing.T) {
+	st := storetest.New(t)
+	lockedExam(t, st) // EX-100, with a paper
+	id := queueSetup(t, st, store.SetupRequest{Code: "EX-099", Topic: "docker"})
+	runSetup(t, st, newFakeRunner(t, findJSON(t, findReply()), setupJSON(t, setupReply())), newGuides(guideResult()))
+	want := "The guide's code is EX-100, and EX-100 has papers, so its rubric is locked. Nothing was set up."
+	if job, _ := st.Job(ctx, id); job.Status != "done" || job.Result == nil || job.Result.Added != 0 || lastMessage(t, st) != want {
+		t.Fatalf("job %+v, message %q", job, lastMessage(t, st))
+	}
+	if exams := examsIn(t, st, "docker"); len(exams) != 1 || exams[0].Code != "EX-100" || exams[0].Name != "Example Certification" || exams[0].Guide != nil {
+		t.Fatalf("exams %+v", exams)
+	}
+}
+
+// A paper written while the setup runs locks the exam after the checks, which
+// read what was known when the job began. The store drops the rubric, and the
+// job finishes as for any other lock.
+func TestSetupJobLockedWhileRunning(t *testing.T) {
+	st := storetest.New(t)
+	ex := paperExam(t, st) // EX-100, with no paper yet
+	g := newGuides(guideResult())
+	g.onRead = func() {
+		q := examQ("Which base image keeps the paper's build small?", format.Single)
+		if _, err := st.StorePaper(ctx, ex.ID, 0, []store.PaperQuestion{{SectionID: ex.Sections[0].ID, Position: 1, Question: q}}, time.Now()); err != nil {
+			t.Error(err)
+		}
+	}
+	id := queueSetup(t, st, setupRequest())
+	runSetup(t, st, newFakeRunner(t, findJSON(t, findReply()), setupJSON(t, setupReply())), g)
+	want := "The guide's code is EX-100, and EX-100 has papers, so its rubric is locked. Nothing was set up."
+	if job, _ := st.Job(ctx, id); job.Status != "done" || job.Result == nil || job.Result.Added != 0 || lastMessage(t, st) != want {
+		t.Fatalf("job %+v, message %q", job, lastMessage(t, st))
+	}
+	if exams := examsIn(t, st, "docker"); len(exams) != 1 || exams[0].Name != "Example Certification" || exams[0].Guide != nil {
+		t.Fatalf("exams %+v", exams)
+	}
+}
+
+// A call that fails still logs its stats: the find call that hit the $1 cap
+// is the one the smoke test most needs to see.
+func TestSetupJobLogsFailedCallStats(t *testing.T) {
+	st := storetest.New(t)
+	capped := `{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":1.0042,"num_turns":7,` +
+		`"permission_denials":[{"tool_name":"WebFetch"}],"usage":{"server_tool_use":{"web_search_requests":5}}}`
+	f := newFakeRunner(t, runner.Response{ExitCode: 1, Stdout: capped})
+	g := newGuides(guideResult())
+	id := queueSetup(t, st, setupRequest())
+	logged := runSetup(t, st, f, g)
+	if want := "setup EX-100 find: 0s, 5 searches, 1 permission denials, 7 turns, $1.0042\n"; statsLines(logged) != want {
+		t.Fatalf("logged %q, want %q", logged, want)
+	}
+	if job, _ := st.Job(ctx, id); job.Status != "failed" || len(f.requests) != 1 || len(g.reads) != 0 {
+		t.Fatalf("job %+v after %d calls and %d reads", job, len(f.requests), len(g.reads))
+	}
+}
+
 // The build step's progress line counts the pages read and names their hosts
 // in the order first seen.
 func TestSetupJobProgress(t *testing.T) {
@@ -573,6 +676,8 @@ func TestSetupJobOtherEnds(t *testing.T) {
 	notHTTPS.GuideURL = "http://docs.aws.amazon.com/ex/ex-100.html"
 	noReason := setupReply()
 	noReason.NewExams, noReason.Reply = []format.NewExam{}, " "
+	longReason := setupReply()
+	longReason.NewExams, longReason.Reply = []format.NewExam{}, strings.Repeat("ü", 5000)
 	find, exam := findJSON(t, findReply()), setupRequest()
 	for _, c := range []struct {
 		name     string
@@ -597,6 +702,8 @@ func TestSetupJobOtherEnds(t *testing.T) {
 			status: "failed", want: chat.ErrFormat.Error()},
 		{name: "not the guide, no reason given", setup: &exam, replies: []any{find, setupJSON(t, noReason)}, reads: 1,
 			status: "done", want: "The pages I found weren't the official guide for EX-100, so nothing was set up."},
+		{name: "not the guide, a long reason", setup: &exam, replies: []any{find, setupJSON(t, longReason)}, reads: 1,
+			status: "done", want: strings.Repeat("ü", 1000)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			st := storetest.New(t)

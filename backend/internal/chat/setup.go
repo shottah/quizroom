@@ -40,8 +40,12 @@ const (
 	msgRenamed     = "The guide's code is %s, not %s, so the exam is stored as %s."
 	msgChosen      = "Not in the guide, so Claude chose: %s."
 
-	msgNotConfigured = "Exam setup isn't configured, so nothing was set up."
-	msgNoExamAsked   = "This setup job has no exam to look up."
+	msgGuideCodeLocked = "The guide's code is %s, and %s has papers, so its rubric is locked. Nothing was set up."
+	msgNotConfigured   = "Exam setup isn't configured, so nothing was set up."
+	msgNoExamAsked     = "This setup job has no exam to look up."
+
+	untitledGuide = "the official guide" // the title of a guide page that has none
+	maxNotIt      = 1000                 // runes shown of the build call's reply when it returns no exam
 )
 
 // setup sets up an exam from its official guide. A find call, the only call
@@ -51,10 +55,10 @@ const (
 // the setup creates one), the exam and the guide it came from are stored, and
 // a new topic's first questions are queued after the reply.
 //
-// A setup that Retry can't help (its exam locked or its topic gone, no guide
-// on the listed sites, a PDF, or pages that aren't the guide) finishes saying
-// why. A busy runner requeues the job to start again, and anything else fails
-// it. Either way nothing is stored.
+// A setup that Retry can't help (its exam, or the one the guide names, locked;
+// its topic gone; no guide on the listed sites; a PDF; or pages that aren't the
+// guide) finishes saying why. A busy runner requeues the job to start again,
+// and anything else fails it. Either way nothing is stored.
 func (w *Worker) setup(ctx context.Context, job *store.Job) error {
 	fail := func(err error) error { return w.St.FailJob(ctx, job.ID, userMessage(err)) }
 	failWith := func(msg string) error { return w.St.FailJob(ctx, job.ID, msg) }
@@ -159,18 +163,27 @@ func (w *Worker) setup(ctx context.Context, job *store.Job) error {
 
 	// Check it against the pages, and store it. The guide page's title comes
 	// from a site the app doesn't control, so it is cut before it is stored or
-	// shown.
-	ask := format.SetupAsk{Code: code, Topic: s.Topic, Text: SetupText(c.Pages),
-		Title: cut(res.Guide.Title, format.MaxExamText), URL: res.Guide.URL}
+	// shown, and a page with none is "the official guide".
+	title := cut(res.Guide.Title, format.MaxExamText)
+	if title == "" {
+		title = untitledGuide
+	}
+	ask := format.SetupAsk{Code: code, Topic: s.Topic, Text: SetupText(c.Pages), Title: title, URL: res.Guide.URL}
 	if c.NewTopic {
 		ask.TopicName = s.TopicName
 	}
 	sc, reason := format.ValidateSetup(reply, ask, known)
+	if sc.Locked {
+		// The guide's code isn't the one asked for, and its exam has papers.
+		guideCode := reply.NewExams[0].Code
+		return finish(fmt.Sprintf(msgGuideCodeLocked, guideCode, guideCode), cost)
+	}
 	if reason != "" {
 		return failWith(fmt.Sprintf(msgSetupCheck, code, reason))
 	}
 	if sc.Clean.Exam == nil {
-		text := strings.TrimSpace(sc.Clean.Reply)
+		// The reply is Claude's, from pages the app doesn't control: cut it.
+		text := cut(sc.Clean.Reply, maxNotIt)
 		if text == "" {
 			text = fmt.Sprintf(msgNotGuide, code)
 		}
@@ -181,7 +194,9 @@ func (w *Worker) setup(ctx context.Context, job *store.Job) error {
 		return fail(err)
 	}
 	if len(dropped) > 0 {
-		return failWith(fmt.Sprintf(msgSetupCheck, code, dropped[0].Reason))
+		// Only the lock drops a checked rubric: a paper written since the job
+		// read what's known.
+		return finish(fmt.Sprintf(msgGuideCodeLocked, sc.Clean.Exam.Code, sc.Clean.Exam.Code), cost)
 	}
 
 	// A new topic gets its first questions the usual way, queued after the reply.
@@ -199,20 +214,23 @@ func (w *Worker) setup(ctx context.Context, job *store.Job) error {
 	return err
 }
 
-// setupStep makes one of a setup's calls and reads its reply as a T, logging
-// the call's time, searches, permission denials, turns and cost.
+// setupStep makes one of a setup's calls and reads its reply as a T. Whenever
+// the runner returned claude's output, a failed call's included, it logs the
+// call's time, searches, permission denials, turns and cost.
 func setupStep[T any](ctx context.Context, w *Worker, code, step string, r runner.Request) (T, float64, error) {
 	start := time.Now()
 	stdout, err := w.runCall(ctx, r)
+	reply, cost, perr := ParseStructured[T](stdout)
+	if stdout != "" {
+		searches, denials, turns := CallStats(stdout)
+		log.Printf("setup %s %s: %v, %d searches, %d permission denials, %d turns, $%.4f",
+			code, step, time.Since(start).Round(100*time.Millisecond), searches, denials, turns, cost)
+	}
 	if err != nil {
 		var zero T
 		return zero, 0, err
 	}
-	reply, cost, err := ParseStructured[T](stdout)
-	searches, denials, turns := CallStats(stdout)
-	log.Printf("setup %s %s: %v, %d searches, %d permission denials, %d turns, $%.4f",
-		code, step, time.Since(start).Round(100*time.Millisecond), searches, denials, turns, cost)
-	return reply, cost, err
+	return reply, cost, perr
 }
 
 // existingTopic fills in what the build call is told about an existing topic:

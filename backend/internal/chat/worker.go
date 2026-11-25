@@ -205,16 +205,23 @@ func (w *Worker) requeue(ctx context.Context, id int64) error {
 }
 
 // run makes one Claude call with no tools: runCall with only the system
-// prompt, the prompt and the schema.
+// prompt, the prompt and the schema. It returns stdout only when the call
+// succeeded.
 func (w *Worker) run(ctx context.Context, system, prompt string, schema []byte) (string, error) {
-	return w.runCall(ctx, runner.Request{System: system, Prompt: prompt, Schema: schema})
+	stdout, err := w.runCall(ctx, runner.Request{System: system, Prompt: prompt, Schema: schema})
+	if err != nil {
+		return "", err
+	}
+	return stdout, nil
 }
 
 // runCall makes one Claude call through the runner, for any kind of job, with
-// the learner's model and the default timeout filled in, and returns claude's
-// stdout once the call has exited cleanly with a structured reply. A busy
-// runner is ErrBusy; a failed run, a rejected credential or output without a
-// structured reply is an error the chat can show.
+// the learner's model and the default timeout filled in. It returns claude's
+// stdout whenever the runner returned one, a failed call's included, so its
+// stats can be logged; the error is nil only when the call exited cleanly with
+// a structured reply. A busy runner is ErrBusy; a failed run, a rejected
+// credential or output without a structured reply is an error the chat can
+// show.
 func (w *Worker) runCall(ctx context.Context, r runner.Request) (string, error) {
 	settings, err := w.St.Settings(ctx)
 	if err != nil {
@@ -229,17 +236,14 @@ func (w *Worker) runCall(ctx context.Context, r runner.Request) (string, error) 
 	if resp.ExitCode != 0 {
 		var ce ClaudeError
 		if errors.As(perr, &ce) {
-			return "", ce
+			return resp.Stdout, ce
 		}
 		if looksLikeAuth(resp.Stderr) {
-			return "", ClaudeError{Message: firstLine(resp.Stderr)}
+			return resp.Stdout, ClaudeError{Message: firstLine(resp.Stderr)}
 		}
-		return "", exitError{resp.ExitCode}
+		return resp.Stdout, exitError{resp.ExitCode}
 	}
-	if perr != nil {
-		return "", perr
-	}
-	return resp.Stdout, nil
+	return resp.Stdout, perr
 }
 
 func (w *Worker) call(ctx context.Context, job *store.Job, history []store.ChatMessage, text string) (callResult, error) {
