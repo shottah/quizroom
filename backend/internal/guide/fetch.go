@@ -37,6 +37,8 @@ type Fetcher struct {
 	Sites     Sites
 	Transport http.RoundTripper // nil: HTTPS through publicDialer; tests pass their server's transport
 	timeout   time.Duration     // per request; 0 means PageTimeout (package tests shorten it)
+
+	stepTimeout time.Duration // for a whole Read; 0 means StepTimeout (package tests shorten it)
 }
 
 // Allowed says whether raw may be downloaded: nil, ErrNotHTTPS, *OffListError
