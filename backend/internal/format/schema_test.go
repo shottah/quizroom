@@ -38,7 +38,7 @@ func TestReplySchemaShape(t *testing.T) {
 	}
 	req := toStrings(s["required"])
 	sort.Strings(req)
-	if want := []string{"new_exams", "new_mistakes", "new_topics", "questions", "reply"}; !reflect.DeepEqual(req, want) {
+	if want := []string{"exam_lookups", "new_exams", "new_mistakes", "new_topics", "questions", "reply"}; !reflect.DeepEqual(req, want) {
 		t.Fatalf("top-level required = %v, want %v", req, want)
 	}
 	props := s["properties"].(map[string]any)
@@ -54,6 +54,40 @@ func TestReplySchemaShape(t *testing.T) {
 		t.Fatalf("code_lang enum = %v, want %v", got, CodeLangs)
 	}
 	walkObjects(t, s, "$")
+}
+
+func TestNewExamSchemaGivesLimits(t *testing.T) {
+	raw, err := ReplySchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s map[string]any
+	if err := json.Unmarshal(raw, &s); err != nil {
+		t.Fatal(err)
+	}
+	exam := s["properties"].(map[string]any)["new_exams"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
+	sections := exam["sections"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
+	cases := []struct {
+		name    string
+		field   any
+		phrases []string
+	}{
+		{"name", exam["name"], []string{"at most 120 characters"}},
+		{"minutes", exam["minutes"], []string{"10-300"}},
+		{"notes", exam["notes"], []string{"at most 2000 characters", "how many to choose"}},
+		{"sections", exam["sections"], []string{"1-10 sections"}},
+		{"sections.items.name", sections["name"], []string{"at most 120 characters"}},
+		{"sections.items.questions", sections["questions"], []string{"5-100"}},
+		{"sections.items.covers", sections["covers"], []string{"at most 1500 characters"}},
+	}
+	for _, c := range cases {
+		d, _ := c.field.(map[string]any)["description"].(string)
+		for _, p := range c.phrases {
+			if !strings.Contains(d, p) {
+				t.Errorf("%s: description %q lacks %q", c.name, d, p)
+			}
+		}
+	}
 }
 
 func toStrings(v any) []string {

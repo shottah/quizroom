@@ -62,6 +62,8 @@ type Clean struct {
 	Reply string
 	Topic *NewTopic
 	Exam  *NewExam
+	// Lookup is a checked hand-off; TopicName is empty for an existing topic.
+	Lookup *ExamLookup
 	// ReplaceExam is the stored exam Exam corrects; 0 for a new exam.
 	ReplaceExam int64
 	Mistakes    []NewMistake
@@ -94,7 +96,31 @@ func Validate(r Reply, k Known) Clean {
 	for t, subs := range k.Subtopics {
 		subtopics[t] = subs
 	}
+	// Lookups come before topics: an accepted one decides whether the chat's
+	// own new topic for the exam is dropped.
+	lookupTopic := ""
+	for i, l := range r.ExamLookups {
+		what := "exam lookup: " + l.Code
+		if i > 0 || len(r.NewExams) > 0 {
+			c.Dropped = append(c.Dropped, Dropped{what, ReasonOneExam})
+			continue
+		}
+		reason, kept := checkLookup(l, r.NewTopics, k)
+		if reason != "" {
+			c.Dropped = append(c.Dropped, Dropped{what, reason})
+			continue
+		}
+		c.Lookup = &kept
+		if _, exists := k.Subtopics[kept.Topic]; !exists && slices.ContainsFunc(r.NewTopics, func(t NewTopic) bool { return t.Slug == kept.Topic }) {
+			lookupTopic = kept.Topic
+		}
+	}
+
 	for i, t := range r.NewTopics {
+		if lookupTopic != "" && t.Slug == lookupTopic {
+			c.Dropped = append(c.Dropped, Dropped{"topic: " + t.Slug, ReasonLookupTopic})
+			continue
+		}
 		if i > 0 {
 			c.Dropped = append(c.Dropped, Dropped{"topic: " + t.Slug, ReasonOneTopic})
 			continue
@@ -129,6 +155,10 @@ func Validate(r Reply, k Known) Clean {
 
 	newKeys := map[string]bool{}
 	for _, m := range r.NewMistakes {
+		if lookupTopic != "" && m.Topic == lookupTopic {
+			c.Dropped = append(c.Dropped, Dropped{"mistake: " + head(m.Belief, 60), ReasonLookupTopic})
+			continue
+		}
 		if !keyRe.MatchString(m.Key) || newKeys[m.Key] || !subtopics[m.Topic][m.Subtopic] ||
 			blank(m.Belief) || blank(m.Correction) || tooLong(m.Belief, MaxMistake) || tooLong(m.Correction, MaxMistake) {
 			c.Dropped = append(c.Dropped, Dropped{"mistake: " + head(m.Belief, 60), ReasonFormat})
@@ -140,6 +170,10 @@ func Validate(r Reply, k Known) Clean {
 
 	seen := map[string]map[string]bool{}
 	for _, q := range r.Questions {
+		if lookupTopic != "" && q.Topic == lookupTopic {
+			c.Dropped = append(c.Dropped, Dropped{"question: " + head(q.Stem, 60), ReasonLookupTopic})
+			continue
+		}
 		reason := checkQuestion(q, subtopics, ChatKinds, ReasonPaperOnly)
 		key := StemKey(q.Stem)
 		if reason == "" && (k.StemKeys[q.Topic][key] || seen[q.Topic][key]) {

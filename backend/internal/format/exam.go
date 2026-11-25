@@ -16,12 +16,15 @@ const (
 	MaxExamText = 120
 	MaxCovers   = 1500
 	MaxNotes    = 2000
+	MaxAsks     = 500
 )
 
 // Reasons an exam is dropped.
 const (
 	ReasonOneExam    = "only one exam per reply"
 	ReasonExamLocked = "%s has papers, so its rubric is locked"
+
+	ReasonLookupTopic = "the exam setup creates this topic from the guide"
 )
 
 var codeRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{1,29}$`)
@@ -31,22 +34,22 @@ var codeRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{1,29}$`)
 type NewExam struct {
 	Topic         string           `json:"topic" jsonschema:"slug of the topic the exam belongs to: an existing topic or the new topic in new_topics"`
 	Code          string           `json:"code" jsonschema:"the exam's code from the official exam guide; sending the same code again corrects the exam"`
-	Name          string           `json:"name" jsonschema:"the exam's full name"`
+	Name          string           `json:"name" jsonschema:"the exam's full name, at most 120 characters"`
 	Minutes       int              `json:"minutes" jsonschema:"the time limit in minutes, 10-300"`
 	PassMark      int              `json:"pass_mark" jsonschema:"the score needed to pass, on the exam's own scale"`
 	PassScale     int              `json:"pass_scale" jsonschema:"what the score is out of, for example 1000 or 100"`
 	Choose        int              `json:"choose" jsonschema:"how many questions of a paper are multiple response; 0 when none"`
 	DifficultyMin int              `json:"difficulty_min" jsonschema:"easiest difficulty on the rubric, 1-10"`
 	DifficultyMax int              `json:"difficulty_max" jsonschema:"hardest difficulty on the rubric, 1-10, at least difficulty_min"`
-	Notes         string           `json:"notes" jsonschema:"writing notes for papers: question styles, wording and traps; empty when none"`
+	Notes         string           `json:"notes" jsonschema:"writing notes for papers, at most 2000 characters: question styles, wording and traps; never ask stems to say how many to choose, because the app shows the count; empty when none"`
 	Sections      []NewExamSection `json:"sections" jsonschema:"1-10 sections in the guide's order"`
 }
 
 // NewExamSection is one section of an exam's rubric.
 type NewExamSection struct {
-	Name      string `json:"name" jsonschema:"the section's name from the guide"`
-	Questions int    `json:"questions" jsonschema:"exactly how many questions of a paper come from this section"`
-	Covers    string `json:"covers" jsonschema:"what the section covers: its objectives and key ideas"`
+	Name      string `json:"name" jsonschema:"the section's name from the guide, at most 120 characters"`
+	Questions int    `json:"questions" jsonschema:"exactly how many questions of a paper come from this section; the sections add up to 5-100"`
+	Covers    string `json:"covers" jsonschema:"what the section covers, at most 1500 characters: its objectives and key ideas"`
 }
 
 // KnownExam is a stored exam, for checking corrections.
@@ -54,6 +57,36 @@ type KnownExam struct {
 	ID     int64
 	Code   string
 	Papers int
+}
+
+// checkLookup returns why an exam lookup is dropped, or "" when it is fine,
+// and the lookup as it is kept: TopicName is cleared for an existing topic and,
+// for a new one, taken from newTopics when the lookup leaves it blank.
+func checkLookup(l ExamLookup, newTopics []NewTopic, k Known) (string, ExamLookup) {
+	if !codeRe.MatchString(l.Code) || tooLong(l.Asks, MaxAsks) {
+		return ReasonFormat, l
+	}
+	if _, exists := k.Subtopics[l.Topic]; exists {
+		l.TopicName = ""
+	} else {
+		if !slugRe.MatchString(l.Topic) {
+			return ReasonFormat, l
+		}
+		if blank(l.TopicName) {
+			for _, t := range newTopics {
+				if t.Slug == l.Topic {
+					l.TopicName = t.Name
+				}
+			}
+		}
+		if blank(l.TopicName) || tooLong(l.TopicName, MaxExamText) {
+			return ReasonFormat, l
+		}
+	}
+	if existing, ok := k.Exams[l.Topic][strings.ToLower(l.Code)]; ok && existing.Papers > 0 {
+		return fmt.Sprintf(ReasonExamLocked, existing.Code), l
+	}
+	return "", l
 }
 
 // checkExam returns why an exam is dropped, or "" when it is fine, and the ID

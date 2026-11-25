@@ -23,6 +23,15 @@ type Reply struct {
 	NewMistakes []NewMistake `json:"new_mistakes" jsonschema:"mistakes not on the list yet: ones you tag wrong options with, or ones the learner says they make"`
 	NewTopics   []NewTopic   `json:"new_topics" jsonschema:"at most one new topic, only when the learner asks for a topic that doesn't exist"`
 	NewExams    []NewExam    `json:"new_exams" jsonschema:"at most one exam, only when the learner asks to set one up or correct one"`
+	ExamLookups []ExamLookup `json:"exam_lookups" jsonschema:"at most one published exam to set up from its official guide, which the app looks up; empty otherwise"`
+}
+
+// ExamLookup is the chat's hand-off of a published exam to the setup job.
+type ExamLookup struct {
+	Code      string `json:"code" jsonschema:"the exam's code, as the learner gave it or as you know it, for example SAA-C03"`
+	Topic     string `json:"topic" jsonschema:"slug of an existing topic, or of a new topic for the exam"`
+	TopicName string `json:"topic_name" jsonschema:"the new topic's display name; empty for an existing topic"`
+	Asks      string `json:"asks" jsonschema:"the learner's own requests for the rubric, in their words, at most 500 characters; empty when none"`
 }
 
 // Question is one multiple-choice question as Claude writes it.
