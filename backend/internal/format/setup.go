@@ -135,9 +135,14 @@ func ValidateSetup(r SetupReply, ask SetupAsk, k Known) (SetupClean, string) {
 		return sc, ReasonSetupTopic
 	}
 	reason, replace, locked := checkExam(e, subtopics, k)
+	// A lock counts only once the code is proven to be the guide's, so the
+	// guide-line and code checks run first and their reasons win.
+	lockReason := ""
 	if reason != "" {
-		sc.Locked = locked
-		return sc, reason
+		if !locked {
+			return sc, reason
+		}
+		lockReason = reason
 	}
 
 	if blank(r.GuideLine) || tooLong(r.GuideLine, MaxGuideLine) {
@@ -154,6 +159,10 @@ func ValidateSetup(r SetupReply, ask SetupAsk, k Known) (SetupClean, string) {
 		if !slices.Contains(lineWords, w) {
 			return sc, ReasonGuideCode
 		}
+	}
+	if lockReason != "" {
+		sc.Locked = true
+		return sc, lockReason
 	}
 
 	src := &Source{Title: ask.Title, URL: ask.URL}

@@ -448,6 +448,27 @@ func TestSetupJobFailedCheck(t *testing.T) {
 	}
 }
 
+// A reply naming a locked exam's code that isn't in the guide's line fails
+// like any failed code check, so Retry shows; it isn't a finished lock.
+func TestSetupJobLockedCodeNotInGuide(t *testing.T) {
+	st := storetest.New(t)
+	lockedExam(t, st) // EX-100, with a paper
+	res := guideResult()
+	res.Guide.Text = strings.ReplaceAll(res.Guide.Text, "EX-100", "EX-099")
+	res.Exam.Text = strings.ReplaceAll(res.Exam.Text, "EX-100", "EX-099")
+	r := setupReply() // names EX-100, the locked exam's code
+	r.GuideLine = "Example Associate (EX-099)"
+	id := queueSetup(t, st, store.SetupRequest{Code: "EX-099", Topic: "docker"})
+	runSetup(t, st, newFakeRunner(t, findJSON(t, findReply()), setupJSON(t, r)), newGuides(res))
+	job, _ := st.Job(ctx, id)
+	if job.Status != "failed" || job.Error != fmt.Sprintf("Claude's EX-099 rubric failed a check (%s), so nothing was set up. Press Retry.", format.ReasonGuideCode) {
+		t.Fatalf("job %+v, message %q", job, lastMessage(t, st))
+	}
+	if exams := examsIn(t, st, "docker"); len(exams) != 1 || exams[0].Name != "Example Certification" || exams[0].Guide != nil {
+		t.Fatalf("exams %+v", exams)
+	}
+}
+
 func TestSetupJobReadError(t *testing.T) {
 	st := storetest.New(t)
 	g := newGuides(guide.Result{})

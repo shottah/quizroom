@@ -117,6 +117,18 @@ func TestValidateSetupCases(t *testing.T) {
 			}
 		}},
 		{"locked", func(r *SetupReply, a *SetupAsk, k *Known) { *k = knownWithExam(1) }, "EX-100 has papers, so its rubric is locked", nil},
+		{"renamed and locked", func(r *SetupReply, a *SetupAsk, k *Known) { *k = knownWithExam(1); a.Code = "EX-099" }, "EX-100 has papers, so its rubric is locked", nil},
+		// A locked code counts only once it's proven to be the guide's.
+		{"locked, code not in the guide's line", func(r *SetupReply, a *SetupAsk, k *Known) {
+			*k = knownWithExam(1)
+			a.Text = strings.ReplaceAll(guideText, "EX-100", "EX-099")
+			r.GuideLine = "Example Associate (EX-099)"
+		}, ReasonGuideCode, nil},
+		{"locked, line not in the guide", func(r *SetupReply, a *SetupAsk, k *Known) {
+			*k = knownWithExam(1)
+			r.GuideLine = "Example Professional (EX-200)"
+		}, ReasonGuideLine, nil},
+		{"locked, line blank", func(r *SetupReply, a *SetupAsk, k *Known) { *k = knownWithExam(1); r.GuideLine = " " }, ReasonFormat, nil},
 		{"locked, and a bad rubric", func(r *SetupReply, a *SetupAsk, k *Known) {
 			*k = knownWithExam(1)
 			r.NewExams[0].Minutes = 9
@@ -148,7 +160,7 @@ func TestValidateSetupCases(t *testing.T) {
 				t.Fatalf("reason %q, want %q", reason, c.want)
 			}
 			// Locked marks the lock reason, and no other.
-			if sc.Locked != (c.name == "locked") {
+			if sc.Locked != strings.Contains(c.want, "has papers") {
 				t.Fatalf("Locked = %v", sc.Locked)
 			}
 			if c.then != nil {
