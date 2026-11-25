@@ -22,6 +22,7 @@ func testFetcher(t *testing.T, handler http.Handler, hosts ...string) *Fetcher {
 	srv := httptest.NewTLSServer(handler)
 	t.Cleanup(srv.Close)
 	tr := srv.Client().Transport.(*http.Transport).Clone()
+	tr.DisableKeepAlives = true // one connection per request, so no spare is mid-handshake at Close
 	tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
 	}
