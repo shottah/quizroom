@@ -77,4 +77,30 @@ func TestCheck(t *testing.T) {
 	if got := (&OffListError{Host: "example.org"}).Error(); got != "example.org isn't on the exam sites list" {
 		t.Errorf("Error() = %q", got)
 	}
+
+	// Go lowercases U+0130 (dotted capital I) and U+212A (the Kelvin sign) to
+	// ASCII, but a request dials the host's IDNA form, which is a different
+	// name. So a host with any non-ASCII byte is off the list, as typed or
+	// percent-encoded.
+	k, _ := NewSites("kexample.com")
+	for raw, host := range map[string]string{
+		"https://learn.m\u0130crosoft.com/": "learn.m\u0130crosoft.com",
+		"https://learn.m%C4%B0crosoft.com/": "learn.m\u0130crosoft.com",
+		"https://\u212Aexample.com/":        "\u212Aexample.com",
+	} {
+		err := k.Check(mustURL(t, raw))
+		if !reflect.DeepEqual(err, error(&OffListError{Host: host})) {
+			t.Errorf("Check(%s) = %#v, want OffListError{%s}", raw, err, host)
+		}
+	}
+
+	// No address over 2,000 bytes.
+	long := "https://docs.aws.amazon.com/"
+	long += strings.Repeat("a", MaxURLBytes-len(long))
+	if err := s.Check(mustURL(t, long)); err != nil {
+		t.Errorf("a %d-byte address: %v, want nil", len(long), err)
+	}
+	if err := s.Check(mustURL(t, long+"a")); !errors.Is(err, ErrLongURL) || err.Error() != "address too long" {
+		t.Errorf("a %d-byte address: %v, want ErrLongURL", len(long)+1, err)
+	}
 }

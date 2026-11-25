@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 )
 
 // DefaultSites are the hostnames guides may be downloaded from, before any
@@ -17,6 +18,12 @@ var DefaultSites = []string{"aws.amazon.com", "docs.aws.amazon.com", "d1.awsstat
 
 // ErrNotHTTPS is returned by Check for any scheme other than https.
 var ErrNotHTTPS = errors.New("not an https address")
+
+// MaxURLBytes is the longest address Check allows, in its String form.
+const MaxURLBytes = 2000
+
+// ErrLongURL is returned by Check for an address over MaxURLBytes.
+var ErrLongURL = errors.New("address too long")
 
 // OffListError is returned by Check when a URL may not be downloaded from.
 type OffListError struct{ Host string }
@@ -63,12 +70,24 @@ func (s *Sites) add(host string) {
 // List returns the hostnames, defaults first, then additions, without repeats.
 func (s Sites) List() []string { return append([]string(nil), s.list...) }
 
-// Check says whether u may be downloaded: nil, ErrNotHTTPS or *OffListError.
+// Check says whether u may be downloaded: nil, ErrLongURL, ErrNotHTTPS or
+// *OffListError. A host with any non-ASCII byte is off the list: Go would
+// lowercase some such letters to ASCII ones, but a request dials the host's
+// IDNA form, a different name. No listed host has one.
 func (s Sites) Check(u *url.URL) error {
+	if len(u.String()) > MaxURLBytes {
+		return ErrLongURL
+	}
 	if u.Scheme != "https" {
 		return ErrNotHTTPS
 	}
-	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	h := u.Hostname()
+	for i := 0; i < len(h); i++ {
+		if h[i] >= utf8.RuneSelf {
+			return &OffListError{Host: h}
+		}
+	}
+	host := strings.TrimSuffix(strings.ToLower(h), ".")
 	if port := u.Port(); port != "" && port != "443" {
 		return &OffListError{Host: u.Host}
 	}

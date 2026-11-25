@@ -30,7 +30,7 @@ func testFetcher(t *testing.T, handler http.Handler, hosts ...string) *Fetcher {
 	cfg.ServerName = "example.com"
 	tr.TLSClientConfig = cfg
 	sites, _ := NewSites(strings.Join(hosts, ","))
-	return &Fetcher{Sites: sites, Transport: tr}
+	return &Fetcher{Sites: sites, transport: tr}
 }
 
 func mustURL(t *testing.T, s string) *url.URL {
@@ -287,5 +287,29 @@ func TestPublicDialerRefusesLoopback(t *testing.T) {
 	defer ln.Close()
 	if _, err := publicDialer().DialContext(context.Background(), "tcp", ln.Addr().String()); !errors.Is(err, ErrPrivateAddress) {
 		t.Fatalf("err = %v, want ErrPrivateAddress", err)
+	}
+}
+
+// The transport every download uses outside this package's tests: no proxy,
+// and connections to public addresses only.
+func TestDefaultTransportRefusesLoopback(t *testing.T) {
+	if defaultTransport.Proxy != nil {
+		t.Fatal("the default transport has a proxy")
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	if _, err := defaultTransport.DialContext(context.Background(), "tcp", ln.Addr().String()); !errors.Is(err, ErrPrivateAddress) {
+		t.Fatalf("err = %v, want ErrPrivateAddress", err)
+	}
+	// A Fetcher with no transport set downloads through it, so even a listed
+	// host is refused when it isn't public. (NewSites never lists an address;
+	// this list is built by hand to reach the dialer.)
+	f := &Fetcher{Sites: Sites{set: map[string]bool{"127.0.0.1": true}}}
+	hops := 0
+	if _, _, err := f.fetch(context.Background(), mustURL(t, "https://127.0.0.1/"), &hops); !errors.Is(err, ErrPrivateAddress) {
+		t.Fatalf("fetch: err = %v, want ErrPrivateAddress", err)
 	}
 }

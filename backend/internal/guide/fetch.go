@@ -34,15 +34,18 @@ var ErrPrivateAddress = errors.New("refused: not a public address")
 
 // Fetcher downloads pages from the listed sites, and nowhere else.
 type Fetcher struct {
-	Sites     Sites
-	Transport http.RoundTripper // nil: HTTPS through publicDialer; tests pass their server's transport
-	timeout   time.Duration     // per request; 0 means PageTimeout (package tests shorten it)
+	Sites Sites
+	// transport is nil, meaning defaultTransport, except in this package's
+	// tests, which pass their server's. Any other transport drops the
+	// public-address and no-proxy guarantees, so it can't be set from outside.
+	transport http.RoundTripper
+	timeout   time.Duration // per request; 0 means PageTimeout (package tests shorten it)
 
 	stepTimeout time.Duration // for a whole Read; 0 means StepTimeout (package tests shorten it)
 }
 
-// Allowed says whether raw may be downloaded: nil, ErrNotHTTPS, *OffListError
-// or the error from parsing raw.
+// Allowed says whether raw may be downloaded: nil, ErrLongURL, ErrNotHTTPS,
+// *OffListError or the error from parsing raw.
 func (f *Fetcher) Allowed(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -66,8 +69,8 @@ var defaultTransport = &http.Transport{
 // counts redirects across a chain; the caller shares it along the chain.
 func (f *Fetcher) fetch(ctx context.Context, u *url.URL, hops *int) (*url.URL, Doc, error) {
 	var rt http.RoundTripper = defaultTransport
-	if f.Transport != nil {
-		rt = f.Transport
+	if f.transport != nil {
+		rt = f.transport
 	}
 	// No cookie jar, and redirects are followed here, where each hop is checked.
 	client := &http.Client{
