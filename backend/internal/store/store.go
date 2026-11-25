@@ -208,7 +208,22 @@ type PageContext struct {
 const (
 	JobPaper   = "paper"   // writes a whole exam paper
 	JobDebrief = "debrief" // writes the debrief of a submitted sitting
+	JobSetup   = "setup"   // looks up an exam's official guide and sets the exam up from it
 )
+
+// SetupRequest is what a setup job looks up.
+type SetupRequest struct {
+	Code      string `json:"code"`
+	Topic     string `json:"topic"`                // topic slug
+	TopicName string `json:"topic_name,omitempty"` // set when the setup creates the topic
+	Asks      string `json:"asks,omitempty"`
+}
+
+// NextJob is a job to queue right after another finishes.
+type NextJob struct {
+	Card    string // the chat card shown for it
+	Request JobRequest
+}
 
 type JobRequest struct {
 	Text     string      `json:"text"`
@@ -217,10 +232,11 @@ type JobRequest struct {
 	// Generate marks a "write questions" button press, so the topic's
 	// question bank can say Claude is writing.
 	Generate bool `json:"generate,omitempty"`
-	// Kind is JobPaper, JobDebrief, or "" for a chat job.
-	Kind      string `json:"kind,omitempty"`
-	ExamID    int64  `json:"exam_id,omitempty"`    // the exam a paper job writes for
-	SittingID int64  `json:"sitting_id,omitempty"` // the sitting a debrief job is for
+	// Kind is JobPaper, JobDebrief, JobSetup, or "" for a chat job.
+	Kind      string        `json:"kind,omitempty"`
+	ExamID    int64         `json:"exam_id,omitempty"`    // the exam a paper job writes for
+	SittingID int64         `json:"sitting_id,omitempty"` // the sitting a debrief job is for
+	Setup     *SetupRequest `json:"setup,omitempty"`      // what a setup job looks up
 }
 
 type JobResult struct {

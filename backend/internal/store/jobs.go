@@ -48,7 +48,8 @@ func createJob(ctx context.Context, tx pgx.Tx, display, kind string, req JobRequ
 // "Retrying: …" card in the chat. A second press while that retry is still
 // pending returns it instead of queueing another. An exam has one paper job
 // at a time: retrying a paper job while that exam's paper is being written
-// returns the job writing it. A sitting has one debrief: retrying a debrief
+// returns the job writing it. An exam has one setup job at a time, the same
+// way. A sitting has one debrief: retrying a debrief
 // job while the sitting's latest debrief job is queued, running or done
 // returns that job.
 func (s *Store) RetryJob(ctx context.Context, id int64) (newID int64, err error) {
@@ -63,6 +64,16 @@ func (s *Store) RetryJob(ctx context.Context, id int64) (newID int64, err error)
 		}
 		if req.Kind == JobPaper {
 			pending, err := pendingPaperJob(ctx, tx, req.ExamID)
+			if err != nil {
+				return err
+			}
+			if pending != nil {
+				newID = *pending
+				return nil
+			}
+		}
+		if req.Kind == JobSetup && req.Setup != nil {
+			pending, err := pendingSetupJob(ctx, tx, req.Setup.Topic, req.Setup.Code)
 			if err != nil {
 				return err
 			}
@@ -128,21 +139,44 @@ func (s *Store) ClaimJob(ctx context.Context) (*Job, error) {
 
 func (s *Store) finish(ctx context.Context, id int64, status string, res *JobResult, errMsg, text string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE jobs SET status = $2, result = $3, error = $4, finished_at = now() WHERE id = $1`,
-			id, status, res, errMsg); err != nil {
-			return err
-		}
-		if text == "" {
-			return nil
-		}
-		_, err := tx.Exec(ctx, `INSERT INTO chat_messages (role, text, job_id) VALUES ('assistant', $1, $2)`, text, id)
-		return err
+		return finishJob(ctx, tx, id, status, res, errMsg, text)
 	})
+}
+
+func finishJob(ctx context.Context, tx pgx.Tx, id int64, status string, res *JobResult, errMsg, text string) error {
+	if _, err := tx.Exec(ctx, `UPDATE jobs SET status = $2, result = $3, error = $4, finished_at = now() WHERE id = $1`,
+		id, status, res, errMsg); err != nil {
+		return err
+	}
+	if text == "" {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO chat_messages (role, text, job_id) VALUES ('assistant', $1, $2)`, text, id)
+	return err
 }
 
 // FinishJob records a job's result and Claude's message.
 func (s *Store) FinishJob(ctx context.Context, id int64, res JobResult, assistantText string) error {
 	return s.finish(ctx, id, "done", &res, "", assistantText)
+}
+
+// FinishJobThen is FinishJob, then queues next with its card (when next isn't
+// nil), in one transaction, so the card follows the reply in the chat.
+func (s *Store) FinishJobThen(ctx context.Context, id int64, res JobResult, text string, next *NextJob) (nextID int64, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := finishJob(ctx, tx, id, "done", &res, "", text); err != nil {
+			return err
+		}
+		if next == nil {
+			return nil
+		}
+		nextID, err = createJob(ctx, tx, next.Card, "request", next.Request)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return nextID, nil
 }
 
 // FailJob records why a job failed, and tells the learner in the chat.
@@ -222,6 +256,26 @@ func pendingPaperJob(ctx context.Context, q querier, examID int64) (*int64, erro
 	var id int64
 	err := q.QueryRow(ctx, `SELECT id FROM jobs WHERE status IN ('queued', 'running')
 		AND request->>'kind' = $1 AND (request->>'exam_id')::bigint = $2 ORDER BY id LIMIT 1`, JobPaper, examID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &id, nil
+}
+
+// PendingSetupJob is a queued or running setup job for the exam (the topic's
+// slug and the code, compared ignoring case), or nil.
+func (s *Store) PendingSetupJob(ctx context.Context, topic, code string) (*int64, error) {
+	return pendingSetupJob(ctx, s.pool, topic, code)
+}
+
+func pendingSetupJob(ctx context.Context, q querier, topic, code string) (*int64, error) {
+	var id int64
+	err := q.QueryRow(ctx, `SELECT id FROM jobs WHERE status IN ('queued', 'running')
+		AND request->>'kind' = $1 AND request->'setup'->>'topic' = $2
+		AND lower(request->'setup'->>'code') = lower($3) ORDER BY id LIMIT 1`, JobSetup, topic, code).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
