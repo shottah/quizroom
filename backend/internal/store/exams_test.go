@@ -3,10 +3,12 @@ package store_test
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"quizroom/internal/format"
+	"quizroom/internal/store"
 	"quizroom/internal/store/storetest"
 )
 
@@ -124,5 +126,115 @@ func TestApplyReplyLockedInsideTransaction(t *testing.T) {
 	}
 	if n, _ := st.PaperCount(ctx, before[0].ID); n != 1 {
 		t.Fatalf("papers %d", n)
+	}
+}
+
+var guideSrc = format.Source{Title: "Example Associate (EX-100)", URL: "https://docs.example.com/ex-100/ex-100.html", Version: "1.1", Date: "October 29, 2026"}
+
+var t0 = time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+
+func onlyExam(t *testing.T, st *store.Store) store.Exam {
+	t.Helper()
+	exams, err := st.TopicExams(ctx, topic(t, st, "example").ID)
+	if err != nil || len(exams) != 1 {
+		t.Fatalf("%v %+v", err, exams)
+	}
+	return exams[0]
+}
+
+func checkGuide(t *testing.T, got *store.ExamGuide, src format.Source, readAt time.Time, changed bool) {
+	t.Helper()
+	if got == nil || got.Title != src.Title || got.URL != src.URL || got.Version != src.Version || got.Date != src.Date ||
+		!got.ReadAt.Equal(readAt) || got.Changed != changed {
+		t.Fatalf("guide %+v, want %+v read %v changed %v", got, src, readAt, changed)
+	}
+}
+
+func TestApplyReplyStoresGuide(t *testing.T) {
+	st := storetest.New(t)
+	src := guideSrc
+	if _, _, err := st.ApplyReply(ctx, 0, format.Clean{Topic: examTopic(6), Exam: rubric(19, 17), Source: &src}, t0); err != nil {
+		t.Fatal(err)
+	}
+	e := onlyExam(t, st)
+	got, err := st.Exam(ctx, e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkGuide(t, got.Guide, guideSrc, t0, false)
+	checkGuide(t, e.Guide, guideSrc, t0, false)
+}
+
+func TestChatExamHasNoGuide(t *testing.T) {
+	st := storetest.New(t)
+	if _, _, err := st.ApplyReply(ctx, 0, format.Clean{Topic: examTopic(6), Exam: rubric(19, 17)}, t0); err != nil {
+		t.Fatal(err)
+	}
+	e := onlyExam(t, st)
+	if e.Guide != nil {
+		t.Fatalf("%+v", e.Guide)
+	}
+	if _, _, err := st.ApplyReply(ctx, 0, format.Clean{Exam: rubric(20, 20), ReplaceExam: e.ID}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.Exam(ctx, e.ID); err != nil || got.Guide != nil {
+		t.Fatalf("%v %+v", err, got.Guide)
+	}
+}
+
+func TestChatCorrectionMarksGuideChanged(t *testing.T) {
+	st := storetest.New(t)
+	src := guideSrc
+	if _, _, err := st.ApplyReply(ctx, 0, format.Clean{Topic: examTopic(6), Exam: rubric(19, 17), Source: &src}, t0); err != nil {
+		t.Fatal(err)
+	}
+	id := onlyExam(t, st).ID
+	if _, _, err := st.ApplyReply(ctx, 0, format.Clean{Exam: rubric(20, 20), ReplaceExam: id}, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Exam(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkGuide(t, got.Guide, guideSrc, t0, true)
+}
+
+func TestLookupReplacementClearsMark(t *testing.T) {
+	st := storetest.New(t)
+	src := guideSrc
+	if _, _, err := st.ApplyReply(ctx, 0, format.Clean{Topic: examTopic(6), Exam: rubric(19, 17), Source: &src}, t0); err != nil {
+		t.Fatal(err)
+	}
+	id := onlyExam(t, st).ID
+	if _, _, err := st.ApplyReply(ctx, 0, format.Clean{Exam: rubric(20, 20), ReplaceExam: id}, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	next := format.Source{Title: "Example Associate (EX-100), 2nd edition", URL: "https://docs.example.com/ex-100/v2.html", Version: "2.0", Date: "December 1, 2026"}
+	if _, _, err := st.ApplyReply(ctx, 0, format.Clean{Exam: rubric(18, 18), ReplaceExam: id, Source: &next}, t0.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Exam(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkGuide(t, got.Guide, next, t0.Add(2*time.Hour), false)
+}
+
+func TestExamFromBeforeGuides(t *testing.T) {
+	st, url := storetest.Open(t)
+	tp := topic(t, st, "docker")
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	var id int64
+	if err := conn.QueryRow(ctx, `INSERT INTO exams (topic_id, code, name, minutes, pass_mark, pass_scale, difficulty_min, difficulty_max)
+		VALUES ($1, 'OLD-1', 'Old exam', 60, 700, 1000, 3, 7) RETURNING id`, tp.ID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Exam(ctx, id)
+	if err != nil || got.Guide != nil {
+		t.Fatalf("%v %+v", err, got.Guide)
 	}
 }

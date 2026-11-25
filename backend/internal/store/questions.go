@@ -241,7 +241,7 @@ func (s *Store) ApplyReply(ctx context.Context, jobID int64, c format.Clean, at 
 			}
 		}
 		if e := c.Exam; e != nil {
-			d, err := applyExam(ctx, tx, *e, c.ReplaceExam)
+			d, err := applyExam(ctx, tx, *e, c.ReplaceExam, c.Source, at)
 			if err != nil {
 				return err
 			}

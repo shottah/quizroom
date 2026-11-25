@@ -26,6 +26,17 @@ type Exam struct {
 	Notes         string        `json:"notes"`
 	Sections      []ExamSection `json:"sections"`
 	CreatedAt     time.Time     `json:"created_at"`
+	Guide         *ExamGuide    `json:"guide"` // nil for a rubric written in the chat
+}
+
+// ExamGuide is where a looked-up rubric came from.
+type ExamGuide struct {
+	Title   string    `json:"title"`
+	URL     string    `json:"url"`
+	Version string    `json:"version"`
+	Date    string    `json:"date"`
+	ReadAt  time.Time `json:"read_at"`
+	Changed bool      `json:"changed"` // changed in the chat since it was read
 }
 
 // ExamSection is one section of an exam's rubric.
@@ -37,13 +48,23 @@ type ExamSection struct {
 	Covers    string `json:"covers"`
 }
 
-const examCols = `id, topic_id, code, name, minutes, pass_mark, pass_scale, choose, difficulty_min, difficulty_max, notes, created_at`
+const examCols = `id, topic_id, code, name, minutes, pass_mark, pass_scale, choose, difficulty_min, difficulty_max, notes, created_at,
+	guide_title, guide_url, guide_version, guide_date, guide_read_at, guide_changed`
 
 func scanExam(row interface{ Scan(...any) error }) (Exam, error) {
 	var e Exam
+	var g ExamGuide
+	var readAt *time.Time
 	err := row.Scan(&e.ID, &e.TopicID, &e.Code, &e.Name, &e.Minutes, &e.PassMark, &e.PassScale, &e.Choose,
-		&e.DifficultyMin, &e.DifficultyMax, &e.Notes, &e.CreatedAt)
+		&e.DifficultyMin, &e.DifficultyMax, &e.Notes, &e.CreatedAt,
+		&g.Title, &g.URL, &g.Version, &g.Date, &readAt, &g.Changed)
 	e.Sections = []ExamSection{}
+	if err == nil && g.URL != "" {
+		if readAt != nil {
+			g.ReadAt = *readAt
+		}
+		e.Guide = &g
+	}
 	return e, err
 }
 
@@ -143,16 +164,27 @@ func (s *Store) knownExams(ctx context.Context) (map[string]map[string]format.Kn
 // or a replacement of the rubric of exam `replace` (0 for new). A replacement
 // locks the exam row and re-checks for papers; if one has been written since
 // the reply was checked, the exam is dropped. Subtopics are never touched.
-func applyExam(ctx context.Context, tx pgx.Tx, e format.NewExam, replace int64) (*format.Dropped, error) {
+//
+// src is where the rubric was looked up, read at `at`; nil for a chat reply. A
+// new exam records it, a replacement with it replaces the guide and clears the
+// changed mark, and a replacement without it marks an existing guide changed.
+func applyExam(ctx context.Context, tx pgx.Tx, e format.NewExam, replace int64, src *format.Source, at time.Time) (*format.Dropped, error) {
+	var guide format.Source
+	var readAt *time.Time
+	if src != nil {
+		guide, readAt = *src, &at
+	}
 	var id int64
 	if replace == 0 {
 		var topicID int64
 		if err := tx.QueryRow(ctx, `SELECT id FROM topics WHERE slug = $1`, e.Topic).Scan(&topicID); err != nil {
 			return nil, err
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO exams (topic_id, code, name, minutes, pass_mark, pass_scale, choose, difficulty_min, difficulty_max, notes)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-			topicID, e.Code, e.Name, e.Minutes, e.PassMark, e.PassScale, e.Choose, e.DifficultyMin, e.DifficultyMax, e.Notes).Scan(&id); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO exams (topic_id, code, name, minutes, pass_mark, pass_scale, choose, difficulty_min, difficulty_max, notes,
+				guide_title, guide_url, guide_version, guide_date, guide_read_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
+			topicID, e.Code, e.Name, e.Minutes, e.PassMark, e.PassScale, e.Choose, e.DifficultyMin, e.DifficultyMax, e.Notes,
+			guide.Title, guide.URL, guide.Version, guide.Date, readAt).Scan(&id); err != nil {
 			return nil, err
 		}
 	} else {
@@ -171,6 +203,17 @@ func applyExam(ctx context.Context, tx pgx.Tx, e format.NewExam, replace int64) 
 		if _, err := tx.Exec(ctx, `UPDATE exams SET code = $2, name = $3, minutes = $4, pass_mark = $5, pass_scale = $6, choose = $7,
 			difficulty_min = $8, difficulty_max = $9, notes = $10 WHERE id = $1`,
 			id, e.Code, e.Name, e.Minutes, e.PassMark, e.PassScale, e.Choose, e.DifficultyMin, e.DifficultyMax, e.Notes); err != nil {
+			return nil, err
+		}
+		var err error
+		if src != nil {
+			_, err = tx.Exec(ctx, `UPDATE exams SET guide_title = $2, guide_url = $3, guide_version = $4, guide_date = $5,
+				guide_read_at = $6, guide_changed = false WHERE id = $1`,
+				id, guide.Title, guide.URL, guide.Version, guide.Date, readAt)
+		} else {
+			_, err = tx.Exec(ctx, `UPDATE exams SET guide_changed = (guide_url <> '') WHERE id = $1`, id)
+		}
+		if err != nil {
 			return nil, err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM exam_sections WHERE exam_id = $1`, id); err != nil {
