@@ -52,6 +52,30 @@ func TestWorkerHandsOffSetup(t *testing.T) {
 	}
 }
 
+// Only a typed message starts a setup. A press, such as the topic page's
+// button or a setup's first questions, never hands one off.
+func TestWorkerPressIgnoresLookup(t *testing.T) {
+	st := storetest.New(t)
+	lookup := format.ExamLookup{Code: "SAA-C03", Topic: "docker"}
+	f := newFakeRunner(t, claudeJSON(t, lookupReply("First batch.", lookup)), claudeJSON(t, reply("Second batch.")))
+	acc, err := (&chat.Service{St: st}).Generate(ctx, "docker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := worker(st, f).ProcessOne(ctx); !ok || err != nil {
+		t.Fatalf("ProcessOne = %v, %v", ok, err)
+	}
+	if j, _ := st.Job(ctx, acc.JobID); j.Status != "done" {
+		t.Fatalf("job status %q", j.Status)
+	}
+	if got := lastMessage(t, st); got != "First batch.\n\nSecond batch." {
+		t.Fatalf("message %q", got)
+	}
+	if j, err := st.ClaimJob(ctx); err != nil || j != nil {
+		t.Fatalf("a job was queued: %+v, %v", j, err)
+	}
+}
+
 func TestWorkerSetupAlreadyPending(t *testing.T) {
 	st := storetest.New(t)
 	f := newFakeRunner(t, claudeJSON(t, lookupReply("Looking it up.", format.ExamLookup{Code: "saa-c03", Topic: "docker"})))

@@ -176,7 +176,9 @@ func (w *Worker) ProcessOne(ctx context.Context) (bool, error) {
 		return true, w.St.FailJob(ctx, job.ID, userMessage(err))
 	}
 	var next *store.NextJob
-	if l := results[0].lookup; l != nil {
+	// Only a typed message hands an exam off. A press, such as the topic page's
+	// button or a setup's first questions, never does.
+	if l := results[0].lookup; l != nil && !job.Request.Generate {
 		pending, err := w.St.PendingSetupJob(ctx, l.Topic, l.Code)
 		if err != nil {
 			return true, w.St.FailJob(ctx, job.ID, userMessage(err))
