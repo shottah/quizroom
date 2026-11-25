@@ -54,7 +54,7 @@ Anthropic's [legal and compliance terms](https://code.claude.com/docs/en/legal-a
 
 ## Configuration
 
-- **`.env`** is created from [`.env.example`](.env.example) the first time you run `make token` or `make api-key`. Besides the credential it holds `TZ`, your time zone for day labels and due dates (UTC by default), an optional `POSTGRES_PASSWORD`, and an optional `ALLOWED_HOSTS` for serving Quizroom under a name other than localhost.
+- **`.env`** is created from [`.env.example`](.env.example) the first time you run `make token` or `make api-key`. Besides the credential it holds `TZ`, your time zone for day labels and due dates (UTC by default), an optional `POSTGRES_PASSWORD`, an optional `ALLOWED_HOSTS` for serving Quizroom under a name other than localhost, and an optional `EXAM_SITES` to add sites the exam setup may read guides from (see [Exam setup and the web](#exam-setup-and-the-web)).
 - **Settings in the app** choose how hard quizzes are and which Claude model writes questions (Sonnet by default, or Opus).
 - **Your data** lives in the `quizroom_pgdata` Docker volume. `make down` keeps it, and `docker compose down -v` deletes it. To back it up, run `docker compose exec -T db pg_dump -U quizroom quizroom > ~/quizroom-backup.sql`.
 
@@ -63,9 +63,9 @@ Anthropic's [legal and compliance terms](https://code.claude.com/docs/en/legal-a
 Docker Compose runs four containers:
 
 - `frontend`: nginx serving the React app on 127.0.0.1:8790, the only published port.
-- `backend`: the Go API, built with [Huma](https://huma.rocks) and [pgx](https://github.com/jackc/pgx). It talks to `db` and `runner`.
+- `backend`: the Go API, built with [Huma](https://huma.rocks) and [pgx](https://github.com/jackc/pgx). It talks to `db` and `runner`, and downloads exam guides from the exam vendors' sites.
 - `db`: Postgres 18.
-- `runner`: the Claude Code CLI, run as `claude -p` with no tools, MCP servers or settings. It's the only container that holds the Claude credential, and only the backend can reach it.
+- `runner`: the Claude Code CLI, run as `claude -p` with no tools, MCP servers or settings, except web search in the exam setup's search call. It's the only container that holds the Claude credential, and only the backend can reach it.
 
 Each answer is scored with a three-parameter logistic model: your rating against the question's difficulty, with a floor for lucky guesses. As in Elo, both your rating and the question's move a little after every answer. The ± margin is a Glicko-style rating deviation: it narrows as you answer and widens while you're away.
 
@@ -79,11 +79,18 @@ API formats are defined once, as Go types. The OpenAPI document at http://127.0.
 
 Quizroom can also rehearse a formal exam, sat as whole papers against the clock:
 
-- Ask the chat to set up an exam from its official guide. Claude drafts the rubric: the sections with their exact question counts, the time limit and the pass mark. You can correct it in the chat until Paper 1 exists.
+- Ask the chat to set up an exam by its code, such as "Set up SAA-C03". Claude searches the web for its official guide, Quizroom downloads the guide from the vendor's own site, and Claude builds the rubric from it: the sections with their exact question counts, the time limit and the pass mark. The exam page says which guide it came from. You can correct the rubric in the chat until Paper 1 exists, or write the whole rubric yourself.
 - Press **Write paper 1** on the exam page. Claude writes a whole paper to the rubric, and it's stored only when it's complete.
 - Sit it like the real thing. The clock doesn't stop, and you can mark questions for review, check the review grid and submit. The score comes straight from the key, overall and by section, next to a rough guide line for passing. Sittings never change your Elo.
 - Submitting queues Claude's debrief: the patterns in your misses, your weakest sections, what to study next, and one look-alike question for each miss. **Drill my misses** runs those look-alikes as a quiz. The questions you missed also join your practice after 7 days.
 - If the key looks wrong, flag the question. It's voided, the paper carries on one question short, and every sitting of it is rescored.
+
+#### Exam setup and the web
+
+- The search call is sent only the exam code.
+- The build call gets the topic, your requests for the rubric and the guide's text, never your mistakes or chat history.
+- Guides are read only from the built-in vendors' sites and any you add with `EXAM_SITES` (comma-separated host names, for example `training.example.com`). The built-in sites are `aws.amazon.com`, `docs.aws.amazon.com`, `d1.awsstatic.com`, `learn.microsoft.com`, `cloud.google.com`, `services.google.com`, `training.linuxfoundation.org`, `www.cncf.io`, `developer.hashicorp.com`, `www.cisco.com`, `www.comptia.org`, `www.isc2.org` and `www.redhat.com`. Add only a vendor's own site, never one where anyone can publish.
+- Guides published only as PDFs can't be read yet.
 
 ### For AI agents
 

@@ -18,6 +18,7 @@ import (
 	"quizroom/internal/api"
 	"quizroom/internal/chat"
 	"quizroom/internal/exam"
+	"quizroom/internal/guide"
 	"quizroom/internal/quiz"
 	"quizroom/internal/runner"
 	"quizroom/internal/store"
@@ -110,7 +111,11 @@ func runServe() {
 	bcancel()
 
 	rc := &chat.Client{BaseURL: getenv("RUNNER_URL", "http://runner:9000")}
-	worker := &chat.Worker{St: st, Runner: rc}
+	sites, rejected := guide.NewSites(os.Getenv("EXAM_SITES"))
+	for _, r := range rejected {
+		log.Printf("EXAM_SITES: ignoring %q: use exact host names, such as docs.example.com", r)
+	}
+	worker := &chat.Worker{St: st, Runner: rc, Guides: &guide.Fetcher{Sites: sites}}
 	wctx, stopWorker := context.WithCancel(context.Background())
 	stopped := make(chan struct{})
 	go func() {

@@ -28,6 +28,8 @@ services:
       TZ: ${TZ:-UTC}
       # Extra host names to answer to besides localhost and 127.0.0.1, comma-separated.
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
+      # Extra exam vendors' sites the exam setup may read guides from, as comma-separated host names.
+      EXAM_SITES: ${EXAM_SITES:-}
     networks: [default, engine]
     depends_on:
       db:
