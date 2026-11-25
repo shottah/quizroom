@@ -3,6 +3,7 @@ package format
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -76,6 +77,7 @@ type SetupClean struct {
 	Clean   Clean    // Topic, Exam, ReplaceExam and Source, for store.ApplyReply
 	Chosen  []string // trimmed, blanks dropped, at most MaxChosen, each cut to MaxChosenText runes
 	Renamed bool     // the stored code differs from the asked one, ignoring case
+	Locked  bool     // the reason is that the exam has papers, so its rubric is locked
 }
 
 var codeWordRe = regexp.MustCompile(`[a-z0-9]+`)
@@ -132,8 +134,9 @@ func ValidateSetup(r SetupReply, ask SetupAsk, k Known) (SetupClean, string) {
 	if e.Topic != ask.Topic {
 		return sc, ReasonSetupTopic
 	}
-	reason, replace := checkExam(e, subtopics, k)
+	reason, replace, locked := checkExam(e, subtopics, k)
 	if reason != "" {
+		sc.Locked = locked
 		return sc, reason
 	}
 
@@ -145,8 +148,10 @@ func ValidateSetup(r SetupReply, ask SetupAsk, k Known) (SetupClean, string) {
 	if !strings.Contains(text, line) {
 		return sc, ReasonGuideLine
 	}
+	// Whole runs only: "AZ-10" isn't the code in "(AZ-104)".
+	lineWords := codeWordRe.FindAllString(line, -1)
 	for _, w := range codeWordRe.FindAllString(strings.ToLower(e.Code), -1) {
-		if !strings.Contains(line, w) {
+		if !slices.Contains(lineWords, w) {
 			return sc, ReasonGuideCode
 		}
 	}

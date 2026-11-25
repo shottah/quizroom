@@ -51,6 +51,21 @@ func TestValidateLookupLockedIgnoresCase(t *testing.T) {
 	}
 }
 
+// The code is trimmed, with inner runs of spaces collapsed, before any check,
+// so stray spacing can't slip past the lock.
+func TestValidateLookupCodeSpacing(t *testing.T) {
+	k := known()
+	k.Exams = map[string]map[string]KnownExam{"docker": {"saa-c03": {ID: 7, Code: "SAA-C03", Papers: 1}}}
+	c := Validate(lookupReply(ExamLookup{Code: "SAA-C03 ", Topic: "docker"}), k)
+	if c.Lookup != nil || len(c.Dropped) != 1 || c.Dropped[0].Reason != "SAA-C03 has papers, so its rubric is locked" {
+		t.Fatalf("%+v", c)
+	}
+	c = Validate(lookupReply(ExamLookup{Code: "  SAA  \t C03 ", Topic: "docker"}), known())
+	if c.Lookup == nil || c.Lookup.Code != "SAA C03" || len(c.Dropped) != 0 {
+		t.Fatalf("%+v", c)
+	}
+}
+
 func TestValidateLookupOneExamPerReply(t *testing.T) {
 	c := Validate(lookupReply(
 		ExamLookup{Code: "SAA-C03", Topic: "docker"},

@@ -60,9 +60,11 @@ type KnownExam struct {
 }
 
 // checkLookup returns why an exam lookup is dropped, or "" when it is fine,
-// and the lookup as it is kept: TopicName is cleared for an existing topic and,
-// for a new one, taken from newTopics when the lookup leaves it blank.
+// and the lookup as it is kept: the code trimmed, with inner runs of spaces
+// collapsed to one, before any check; TopicName cleared for an existing topic
+// and, for a new one, taken from newTopics when the lookup leaves it blank.
 func checkLookup(l ExamLookup, newTopics []NewTopic, k Known) (string, ExamLookup) {
+	l.Code = strings.Join(strings.Fields(l.Code), " ")
 	if !codeRe.MatchString(l.Code) || tooLong(l.Asks, MaxAsks) {
 		return ReasonFormat, l
 	}
@@ -89,11 +91,12 @@ func checkLookup(l ExamLookup, newTopics []NewTopic, k Known) (string, ExamLooku
 	return "", l
 }
 
-// checkExam returns why an exam is dropped, or "" when it is fine, and the ID
-// of the stored exam it replaces (0 for a new exam).
-func checkExam(e NewExam, subtopics map[string]map[string]bool, k Known) (string, int64) {
+// checkExam returns why an exam is dropped, or "" when it is fine, the ID of
+// the stored exam it replaces (0 for a new exam), and whether the reason is
+// that exam's lock.
+func checkExam(e NewExam, subtopics map[string]map[string]bool, k Known) (string, int64, bool) {
 	if _, ok := subtopics[e.Topic]; !ok {
-		return ReasonUnknown, 0
+		return ReasonUnknown, 0, false
 	}
 	if !codeRe.MatchString(e.Code) || blank(e.Name) || tooLong(e.Name, MaxExamText) ||
 		e.Minutes < MinMinutes || e.Minutes > MaxMinutes ||
@@ -101,23 +104,23 @@ func checkExam(e NewExam, subtopics map[string]map[string]bool, k Known) (string
 		len(e.Sections) < 1 || len(e.Sections) > MaxSections ||
 		e.DifficultyMin < 1 || e.DifficultyMax > 10 || e.DifficultyMin > e.DifficultyMax ||
 		tooLong(e.Notes, MaxNotes) {
-		return ReasonFormat, 0
+		return ReasonFormat, 0, false
 	}
 	total := 0
 	for _, s := range e.Sections {
 		if blank(s.Name) || tooLong(s.Name, MaxExamText) || s.Questions < 1 || blank(s.Covers) || tooLong(s.Covers, MaxCovers) {
-			return ReasonFormat, 0
+			return ReasonFormat, 0, false
 		}
 		total += s.Questions
 	}
 	if total < MinPaper || total > MaxPaper || e.Choose < 0 || e.Choose > total {
-		return ReasonFormat, 0
+		return ReasonFormat, 0, false
 	}
 	if existing, ok := k.Exams[e.Topic][strings.ToLower(e.Code)]; ok {
 		if existing.Papers > 0 {
-			return fmt.Sprintf(ReasonExamLocked, existing.Code), 0
+			return fmt.Sprintf(ReasonExamLocked, existing.Code), 0, true
 		}
-		return "", existing.ID
+		return "", existing.ID, false
 	}
-	return "", 0
+	return "", 0, false
 }

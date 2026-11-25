@@ -146,7 +146,7 @@ func Validate(r Reply, k Known) Clean {
 			c.Dropped = append(c.Dropped, Dropped{what, ReasonOneExam})
 			continue
 		}
-		reason, replace := checkExam(e, subtopics, k)
+		reason, replace, _ := checkExam(e, subtopics, k)
 		if reason != "" {
 			c.Dropped = append(c.Dropped, Dropped{what, reason})
 			continue

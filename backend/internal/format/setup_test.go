@@ -117,6 +117,10 @@ func TestValidateSetupCases(t *testing.T) {
 			}
 		}},
 		{"locked", func(r *SetupReply, a *SetupAsk, k *Known) { *k = knownWithExam(1) }, "EX-100 has papers, so its rubric is locked", nil},
+		{"locked, and a bad rubric", func(r *SetupReply, a *SetupAsk, k *Known) {
+			*k = knownWithExam(1)
+			r.NewExams[0].Minutes = 9
+		}, ReasonFormat, nil},
 		{"chosen tidied", func(r *SetupReply, a *SetupAsk, k *Known) {
 			r.Chosen = []string{" 10 multiple-response questions ", "", "a", "b", "c", "d", "e", "f", "g", "h", runes(100)}
 		}, "", func(t *testing.T, sc SetupClean) {
@@ -143,10 +147,32 @@ func TestValidateSetupCases(t *testing.T) {
 			if reason != c.want {
 				t.Fatalf("reason %q, want %q", reason, c.want)
 			}
+			// Locked marks the lock reason, and no other.
+			if sc.Locked != (c.name == "locked") {
+				t.Fatalf("Locked = %v", sc.Locked)
+			}
 			if c.then != nil {
 				c.then(t, sc)
 			}
 		})
+	}
+}
+
+// Each run of letters and digits in the code must be a whole run of the line
+// naming the exam, not part of a longer one.
+func TestValidateSetupCodeRuns(t *testing.T) {
+	for _, c := range []struct{ code, line, want string }{
+		{"AZ-10", "Exam AZ-104: Microsoft Azure Administrator", ReasonGuideCode},
+		{"EX-100", "Example Associate (EX-100)", ""},
+		{"Terraform-003", "HashiCorp Certified: Terraform Associate (003)", ""},
+		{"saa-c03", "(SAA-C03)", ""},
+	} {
+		r, a := goodSetup(), ask()
+		r.NewExams[0].Code, r.GuideLine = c.code, c.line
+		a.Code, a.Text = c.code, c.line
+		if _, reason := ValidateSetup(r, a, known()); reason != c.want {
+			t.Errorf("%s against %q: reason %q, want %q", c.code, c.line, reason, c.want)
+		}
 	}
 }
 
