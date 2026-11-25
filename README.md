@@ -87,7 +87,7 @@ Quizroom can also rehearse a formal exam, sat as whole papers against the clock:
 
 #### Exam setup and the web
 
-- The search call is sent only the exam code.
+- The search call is sent only the exam code, today's date and the list of sites.
 - The build call gets the topic, your requests for the rubric and the guide's text, never your mistakes or chat history.
 - Guides are read only from the built-in vendors' sites and any you add with `EXAM_SITES` (comma-separated host names, for example `training.example.com`). The built-in sites are `aws.amazon.com`, `docs.aws.amazon.com`, `d1.awsstatic.com`, `learn.microsoft.com`, `cloud.google.com`, `services.google.com`, `training.linuxfoundation.org`, `www.cncf.io`, `developer.hashicorp.com`, `www.cisco.com`, `www.comptia.org`, `www.isc2.org` and `www.redhat.com`. Add only a vendor's own site, never one where anyone can publish.
 - Guides published only as PDFs can't be read yet.

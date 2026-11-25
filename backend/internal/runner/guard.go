@@ -1,7 +1,8 @@
 // Package runner wraps `claude -p` for the runner container, the only place
 // that holds the Claude credential. It is a Go port of the jobsearch app's
-// runner/guard.py and runner/server.py: Claude gets no tools, a throwaway
-// config directory per call, a scrubbed environment and exactly one credential.
+// runner/guard.py and runner/server.py: Claude gets no tools, except web search
+// for the exam setup's find call, and each call gets a throwaway config
+// directory, a scrubbed environment and exactly one credential.
 package runner
 
 import (
