@@ -64,6 +64,8 @@ type Clean struct {
 	Exam  *NewExam
 	// Lookup is a checked hand-off; TopicName is empty for an existing topic.
 	Lookup *ExamLookup
+	// Source is where a looked-up rubric came from. Only the setup job sets it.
+	Source *Source
 	// ReplaceExam is the stored exam Exam corrects; 0 for a new exam.
 	ReplaceExam int64
 	Mistakes    []NewMistake
