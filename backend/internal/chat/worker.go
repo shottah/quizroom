@@ -20,6 +20,9 @@ const (
 	MsgAuthFailed  = "Claude couldn't sign in with the saved credential (%s), so nothing was sent. Run `make token` in quizroom/, then press Retry."
 	MsgUnavailable = "Can't reach Claude's runner (a container in the Quizroom stack). Run `make doctor` in quizroom/, then press Retry."
 	FollowupNew    = "Write 15 more questions for %s, spread across difficulties 1–6, different from the ones you just wrote."
+
+	SetupCard       = "You asked Claude to set up %s from its official exam guide."
+	msgSetupPending = "%s is already being set up."
 )
 
 // Worker processes jobs one at a time: chat messages and button presses, exam
@@ -118,8 +121,9 @@ type callResult struct {
 	dropped  []format.Dropped
 	topic    *format.NewTopic
 	mistakes []format.NewMistake
-	exam     *format.NewExam // the exam stored by this call, if any
-	replaced bool            // exam corrected an existing rubric
+	exam     *format.NewExam    // the exam stored by this call, if any
+	replaced bool               // exam corrected an existing rubric
+	lookup   *format.ExamLookup // an exam the chat handed off to a setup job
 	cost     float64
 }
 
@@ -168,7 +172,23 @@ func (w *Worker) ProcessOne(ctx context.Context) (bool, error) {
 	if err != nil {
 		return true, w.St.FailJob(ctx, job.ID, userMessage(err))
 	}
-	return true, w.St.FinishJob(ctx, job.ID, res, text)
+	var next *store.NextJob
+	if l := results[0].lookup; l != nil {
+		pending, err := w.St.PendingSetupJob(ctx, l.Topic, l.Code)
+		if err != nil {
+			return true, w.St.FailJob(ctx, job.ID, userMessage(err))
+		}
+		if pending != nil {
+			note := "\n" + fmt.Sprintf(msgSetupPending, l.Code)
+			text += note
+			res.Reply += note
+		} else {
+			next = &store.NextJob{Card: fmt.Sprintf(SetupCard, l.Code), Request: store.JobRequest{Kind: store.JobSetup,
+				Setup: &store.SetupRequest{Code: l.Code, Topic: l.Topic, TopicName: l.TopicName, Asks: l.Asks}}}
+		}
+	}
+	_, err = w.St.FinishJobThen(ctx, job.ID, res, text, next)
+	return true, err
 }
 
 // requeue puts a job back in the queue because the runner was busy, then
@@ -240,7 +260,7 @@ func (w *Worker) call(ctx context.Context, job *store.Job, history []store.ChatM
 		return callResult{}, err
 	}
 	res := callResult{reply: strings.TrimSpace(clean.Reply), added: added, dropped: append(clean.Dropped, dropped...),
-		topic: clean.Topic, mistakes: clean.Mistakes, cost: cost}
+		topic: clean.Topic, mistakes: clean.Mistakes, lookup: clean.Lookup, cost: cost}
 	if e := clean.Exam; e != nil {
 		stored := true
 		for _, d := range dropped {
@@ -283,19 +303,7 @@ func (w *Worker) compose(ctx context.Context, results []callResult, secondErr er
 			lines = append(lines, fmt.Sprintf("Created topic %s with %d subtopics.", r.topic.Name, len(r.topic.Subtopics)))
 		}
 		if e := r.exam; e != nil {
-			n := 0
-			for _, sec := range e.Sections {
-				n += sec.Questions
-			}
-			sections := fmt.Sprintf("%d sections", len(e.Sections))
-			if len(e.Sections) == 1 {
-				sections = "1 section"
-			}
-			if r.replaced {
-				lines = append(lines, fmt.Sprintf("Updated the %s rubric: %s, %d questions a paper.", e.Code, sections, n))
-			} else {
-				lines = append(lines, fmt.Sprintf("Set up exam %s in %s: %s, %d questions a paper.", e.Code, topicBySlug[e.Topic], sections, n))
-			}
+			lines = append(lines, examLine(e, topicBySlug[e.Topic], r.replaced))
 		}
 		for _, m := range r.mistakes {
 			if m.FromUser {
@@ -328,6 +336,22 @@ func (w *Worker) compose(ctx context.Context, results []callResult, secondErr er
 	}
 	res.Reply = text
 	return text, res, nil
+}
+
+// examLine is the "Set up exam …" or "Updated the … rubric" line for a stored exam.
+func examLine(e *format.NewExam, topicName string, replaced bool) string {
+	n := 0
+	for _, sec := range e.Sections {
+		n += sec.Questions
+	}
+	sections := fmt.Sprintf("%d sections", len(e.Sections))
+	if len(e.Sections) == 1 {
+		sections = "1 section"
+	}
+	if replaced {
+		return fmt.Sprintf("Updated the %s rubric: %s, %d questions a paper.", e.Code, sections, n)
+	}
+	return fmt.Sprintf("Set up exam %s in %s: %s, %d questions a paper.", e.Code, topicName, sections, n)
 }
 
 // Summarize is the "Added …" line shown under Claude's reply.

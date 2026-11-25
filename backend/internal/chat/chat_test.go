@@ -656,7 +656,7 @@ func TestBuildPromptListsExams(t *testing.T) {
 }
 
 func TestSystemPromptExamRules(t *testing.T) {
-	for _, want := range []string{"all five parts", "new_exams", "one subtopic per exam objective, at most 15", "Don't write paper questions"} {
+	for _, want := range []string{"all six parts", "new_exams", "one subtopic per exam objective, at most 15", "Don't write paper questions"} {
 		if !strings.Contains(chat.System(), want) {
 			t.Fatalf("system prompt is missing %q", want)
 		}

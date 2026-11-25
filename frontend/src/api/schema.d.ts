@@ -703,7 +703,10 @@ export interface components {
             pending_job: number | null;
         };
         JobView: {
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description questions added; for a setup job, 1 when the exam was set up
+             */
             added: number;
             dropped: string[] | null;
             error: string;
@@ -713,7 +716,7 @@ export interface components {
              * @description what the job does: a chat message, a paper written, or a debrief
              * @enum {string}
              */
-            kind: "chat" | "paper" | "debrief";
+            kind: "chat" | "paper" | "debrief" | "setup";
             /** @description what a long job is doing now; empty otherwise */
             progress: string;
             /** @description the assistant's message once the job is done */

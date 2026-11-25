@@ -767,6 +767,7 @@
         "additionalProperties": false,
         "properties": {
           "added": {
+            "description": "questions added; for a setup job, 1 when the exam was set up",
             "format": "int64",
             "type": "integer"
           },
@@ -791,7 +792,8 @@
             "enum": [
               "chat",
               "paper",
-              "debrief"
+              "debrief",
+              "setup"
             ],
             "type": "string"
           },

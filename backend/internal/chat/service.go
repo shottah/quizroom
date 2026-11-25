@@ -57,9 +57,9 @@ type JobView struct {
 	Status   string   `json:"status" enum:"queued,running,done,failed"`
 	Error    string   `json:"error"`
 	Reply    string   `json:"reply" doc:"the assistant's message once the job is done"`
-	Added    int      `json:"added"`
+	Added    int      `json:"added" doc:"questions added; for a setup job, 1 when the exam was set up"`
 	Dropped  []string `json:"dropped"`
-	Kind     string   `json:"kind" enum:"chat,paper,debrief" doc:"what the job does: a chat message, a paper written, or a debrief"`
+	Kind     string   `json:"kind" enum:"chat,paper,debrief,setup" doc:"what the job does: a chat message, a paper written, or a debrief"`
 	Progress string   `json:"progress" doc:"what a long job is doing now; empty otherwise"`
 }
 
@@ -139,6 +139,8 @@ func (s *Service) Job(ctx context.Context, id int64) (JobView, error) {
 		v.Kind = "paper"
 	case store.JobDebrief:
 		v.Kind = "debrief"
+	case store.JobSetup:
+		v.Kind = "setup"
 	}
 	if j.Request.Generate {
 		v.Topic = j.Request.Page.Topic
