@@ -33,6 +33,31 @@ func envMap(kv []string) map[string]string {
 	return m
 }
 
+func TestArgvWeb(t *testing.T) {
+	r := Request{System: "SYS", Prompt: "P", Schema: []byte(`{"type":"object"}`), Model: "sonnet", Web: true}
+	want := []string{"claude", "-p", "--tools", "WebSearch", "--allowedTools", "WebSearch", "--permission-prompts", "none",
+		"--model", "sonnet", "--output-format", "json", "--json-schema", `{"type":"object"}`, "--system-prompt", "SYS",
+		"--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "", "--no-session-persistence"}
+	if got := Argv(r, false); !reflect.DeepEqual(got, want) {
+		t.Fatalf("Argv =\n%q\nwant\n%q", got, want)
+	}
+	for _, a := range Argv(r, true) {
+		if strings.Contains(a, "WebFetch") {
+			t.Fatal("no call may name WebFetch")
+		}
+	}
+}
+
+func TestParseRequestKeepsWeb(t *testing.T) {
+	r, err := ParseRequest([]byte(`{"prompt":"hi","schema":{},"model":"sonnet","web":true}`))
+	if err != nil || !r.Web {
+		t.Fatalf("got %+v, %v", r, err)
+	}
+	if r, _ = ParseRequest([]byte(`{"prompt":"hi","schema":{},"model":"sonnet"}`)); r.Web {
+		t.Fatal("web is off unless asked for")
+	}
+}
+
 func TestChildEnvPassesExactlyOneCredential(t *testing.T) {
 	parent := map[string]string{"ANTHROPIC_API_KEY": "sk-key", "CLAUDE_CODE_OAUTH_TOKEN": "tok", "SECRET": "x", "PATH": "/usr/bin"}
 	env := envMap(ChildEnv(parent, "/tmp/cfg", "/tmp/home"))

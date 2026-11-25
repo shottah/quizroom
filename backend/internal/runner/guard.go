@@ -40,6 +40,7 @@ type Request struct {
 	Schema   json.RawMessage `json:"schema"`
 	Model    string          `json:"model"`
 	TimeoutS int             `json:"timeout_s"`
+	Web      bool            `json:"web,omitempty"`
 }
 
 // Response is what the claude process did.
@@ -90,13 +91,19 @@ func ChildEnv(parent map[string]string, configDir, home string) []string {
 
 // Argv is the claude command line: no tools, structured JSON output, no
 // settings, skills, MCP servers or saved sessions. Never --bare, which ignores
-// CLAUDE_CODE_OAUTH_TOKEN. With an API key, spending is capped per call.
+// CLAUDE_CODE_OAUTH_TOKEN. With an API key, spending is capped per call. Only
+// the exam setup's find call sets Web, which allows WebSearch and nothing else.
 func Argv(r Request, apiKey bool) []string {
-	argv := []string{
-		"claude", "-p", "--tools", "", "--model", r.Model, "--output-format", "json",
+	tools := []string{"--tools", ""}
+	if r.Web {
+		tools = []string{"--tools", "WebSearch", "--allowedTools", "WebSearch", "--permission-prompts", "none"}
+	}
+	argv := append([]string{"claude", "-p"}, tools...)
+	argv = append(argv,
+		"--model", r.Model, "--output-format", "json",
 		"--json-schema", string(r.Schema), "--system-prompt", r.System, "--strict-mcp-config",
 		"--disable-slash-commands", "--setting-sources", "", "--no-session-persistence",
-	}
+	)
 	if apiKey {
 		argv = append(argv, "--max-budget-usd", "1")
 	}
