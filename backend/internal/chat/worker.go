@@ -26,10 +26,11 @@ const (
 )
 
 // Worker processes jobs one at a time: chat messages and button presses, exam
-// papers, and the debriefs of exam sittings.
+// papers, the debriefs of exam sittings, and exam setups.
 type Worker struct {
 	St     *store.Store
 	Runner *Client
+	Guides GuideReader // downloads exam guides for setup jobs
 	Poll   time.Duration
 	Sleep  func(time.Duration)
 }
@@ -138,6 +139,8 @@ func (w *Worker) ProcessOne(ctx context.Context) (bool, error) {
 		return true, w.paper(ctx, job)
 	case store.JobDebrief:
 		return true, w.debrief(ctx, job)
+	case store.JobSetup:
+		return true, w.setup(ctx, job)
 	}
 	history, err := w.St.ChatHistoryBefore(ctx, job.ID, 10)
 	if err != nil {
@@ -201,18 +204,24 @@ func (w *Worker) requeue(ctx context.Context, id int64) error {
 	return nil
 }
 
-// run makes one Claude call through the runner with the learner's model, for
-// any kind of job, and returns claude's stdout once the call has exited
-// cleanly with a structured reply. A busy runner is ErrBusy; a failed run, a
-// rejected credential or output without a structured reply is an error the
-// chat can show.
+// run makes one Claude call with no tools: runCall with only the system
+// prompt, the prompt and the schema.
 func (w *Worker) run(ctx context.Context, system, prompt string, schema []byte) (string, error) {
+	return w.runCall(ctx, runner.Request{System: system, Prompt: prompt, Schema: schema})
+}
+
+// runCall makes one Claude call through the runner, for any kind of job, with
+// the learner's model and the default timeout filled in, and returns claude's
+// stdout once the call has exited cleanly with a structured reply. A busy
+// runner is ErrBusy; a failed run, a rejected credential or output without a
+// structured reply is an error the chat can show.
+func (w *Worker) runCall(ctx context.Context, r runner.Request) (string, error) {
 	settings, err := w.St.Settings(ctx)
 	if err != nil {
 		return "", err
 	}
-	resp, err := w.Runner.Call(ctx, runner.Request{System: system, Prompt: prompt,
-		Schema: schema, Model: settings.Model, TimeoutS: runner.DefaultTimeoutS})
+	r.Model, r.TimeoutS = settings.Model, runner.DefaultTimeoutS
+	resp, err := w.Runner.Call(ctx, r)
 	if err != nil {
 		return "", err
 	}

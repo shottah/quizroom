@@ -84,17 +84,16 @@ func (s *Service) Generate(ctx context.Context, topicSlug string) (Accepted, err
 	if err != nil {
 		return Accepted{}, err
 	}
-	req := store.JobRequest{Page: store.PageContext{Page: "topic", Topic: t.Slug}, Generate: true}
+	var req store.JobRequest
 	var display string
 	if n == 0 {
-		req.Text, req.Followup = fmt.Sprintf(firstText, t.Name), fmt.Sprintf(firstFollow, t.Name)
-		display = fmt.Sprintf(firstShown, t.Name)
+		req, display = firstRequest(t)
 	} else {
 		r, err := s.St.Rating(ctx, t.ID)
 		if err != nil {
 			return Accepted{}, err
 		}
-		req.Text = fmt.Sprintf(moreText, t.Name)
+		req = store.JobRequest{Text: fmt.Sprintf(moreText, t.Name), Page: store.PageContext{Page: "topic", Topic: t.Slug}, Generate: true}
 		display = fmt.Sprintf(moreShown, t.Name, rating.Elo(r.Theta))
 	}
 	if pending, err := s.St.PendingJobWithText(ctx, req.Text); err != nil || pending != nil {
@@ -105,6 +104,13 @@ func (s *Service) Generate(ctx context.Context, topicSlug string) (Accepted, err
 	}
 	id, err := s.St.CreateChatJob(ctx, display, "request", req)
 	return Accepted{JobID: id}, err
+}
+
+// firstRequest is the "first 30 questions" request for a topic with none (two
+// calls of 15), and its card, as Generate sends them.
+func firstRequest(t store.Topic) (store.JobRequest, string) {
+	return store.JobRequest{Text: fmt.Sprintf(firstText, t.Name), Followup: fmt.Sprintf(firstFollow, t.Name),
+		Page: store.PageContext{Page: "topic", Topic: t.Slug}, Generate: true}, fmt.Sprintf(firstShown, t.Name)
 }
 
 // Retry queues a failed job's request again.

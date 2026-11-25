@@ -47,6 +47,23 @@ func ParseStructured[T any](stdout string) (T, float64, error) {
 	return r, out.TotalCostUSD, nil
 }
 
+// CallStats reads the CLI's JSON: web searches, permission denials and turns;
+// zero when absent. They are only logged, so a field that doesn't parse
+// reads as zero too.
+func CallStats(stdout string) (searches, denials, turns int) {
+	var out struct {
+		NumTurns          int               `json:"num_turns"`
+		PermissionDenials []json.RawMessage `json:"permission_denials"`
+		Usage             struct {
+			ServerToolUse struct {
+				WebSearchRequests int `json:"web_search_requests"`
+			} `json:"server_tool_use"`
+		} `json:"usage"`
+	}
+	_ = json.Unmarshal([]byte(stdout), &out)
+	return out.Usage.ServerToolUse.WebSearchRequests, len(out.PermissionDenials), out.NumTurns
+}
+
 // ParseOutput reads a chat reply: ParseStructured for a format.Reply.
 func ParseOutput(stdout string) (format.Reply, float64, error) {
 	return ParseStructured[format.Reply](stdout)

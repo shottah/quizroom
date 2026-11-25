@@ -273,6 +273,11 @@ func TestDebriefJobWritesAndStores(t *testing.T) {
 	if len(f.requests) != 1 {
 		t.Fatalf("%d calls", len(f.requests))
 	}
+	for _, r := range f.requests {
+		if r.Web {
+			t.Fatalf("a debrief call has web search: %+v", r)
+		}
+	}
 	req := f.requests[0]
 	if req.System != chat.DebriefSystem() || !strings.Contains(string(req.Schema), `"look_alikes"`) || !strings.Contains(string(req.Schema), `"choose"`) ||
 		strings.Contains(string(req.Schema), `"new_topics"`) || req.Model != "sonnet" || req.TimeoutS != 600 {
