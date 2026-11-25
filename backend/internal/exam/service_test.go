@@ -744,6 +744,38 @@ func TestResultsShowDebriefAndDisputes(t *testing.T) {
 	}
 }
 
+func TestExamViewGuide(t *testing.T) {
+	f := sitUp(t, 0)
+	if v, err := f.svc.Exam(ctx, f.exam.ID); err != nil || v.Guide != nil {
+		t.Fatalf("an exam written in the chat: %v %+v", err, v.Guide)
+	}
+	st, _ := storetest.Open(t)
+	e := format.NewExam{Topic: "docker", Code: "EX-200", Name: "Looked-up Certification", Minutes: 130, PassMark: 720, PassScale: 1000,
+		Choose: 1, DifficultyMin: 4, DifficultyMax: 8,
+		Sections: []format.NewExamSection{{Name: "Section A", Questions: 5, Covers: "Images"}}}
+	src := format.Source{Title: "Example Associate (EX-200)", URL: "https://docs.example.com/ex-200.html", Version: "1.1", Date: "29 October 2026"}
+	if _, _, err := st.ApplyReply(ctx, 0, format.Clean{Exam: &e, Source: &src}, t0); err != nil {
+		t.Fatal(err)
+	}
+	docker, err := st.TopicBySlug(ctx, "docker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exams, err := st.TopicExams(ctx, docker.ID)
+	if err != nil || len(exams) != 1 {
+		t.Fatalf("%v %+v", err, exams)
+	}
+	svc := &exam.Service{St: st, Now: f.clock.now, Rand: rand.New(rand.NewPCG(7, 7))}
+	v, err := svc.Exam(ctx, exams[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := v.Guide
+	if g == nil || g.Title != src.Title || g.URL != src.URL || g.Version != "1.1" || g.Date != "29 October 2026" || !g.ReadAt.Equal(t0) || g.Changed {
+		t.Fatalf("guide %+v", g)
+	}
+}
+
 func TestExamViewShowsPapersAndOpenSitting(t *testing.T) {
 	f := sitUp(t, 0)
 	v, err := f.svc.Exam(ctx, f.exam.ID)

@@ -635,6 +635,10 @@
           "code": {
             "type": "string"
           },
+          "guide": {
+            "$ref": "#/components/schemas/GuideView",
+            "description": "where the rubric came from when it was looked up; null for a rubric written in the chat"
+          },
           "guide_percent": {
             "description": "the pass mark as a rough raw percentage: pass mark ÷ scale",
             "format": "int64",
@@ -728,11 +732,51 @@
           "length",
           "next_paper",
           "notes",
+          "guide",
           "sections",
           "locked",
           "writing",
           "papers",
           "open"
+        ],
+        "type": "object"
+      },
+      "GuideView": {
+        "additionalProperties": false,
+        "properties": {
+          "changed": {
+            "description": "the rubric was changed in the chat after the guide was read",
+            "type": "boolean"
+          },
+          "date": {
+            "description": "the guide's date as it prints it; empty when it gives none",
+            "type": "string"
+          },
+          "read_at": {
+            "description": "when the app read the guide",
+            "format": "date-time",
+            "type": "string"
+          },
+          "title": {
+            "description": "the guide page's heading",
+            "type": "string"
+          },
+          "url": {
+            "description": "where the app downloaded the guide page, after redirects",
+            "type": "string"
+          },
+          "version": {
+            "description": "the guide's version as it prints it; empty when it gives none",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "url",
+          "version",
+          "date",
+          "read_at",
+          "changed"
         ],
         "type": "object"
       },
@@ -788,7 +832,7 @@
             "type": "integer"
           },
           "kind": {
-            "description": "what the job does: a chat message, a paper written, or a debrief",
+            "description": "what the job does: a chat message, a paper written, a debrief, or an exam setup",
             "enum": [
               "chat",
               "paper",

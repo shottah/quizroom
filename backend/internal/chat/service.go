@@ -59,7 +59,7 @@ type JobView struct {
 	Reply    string   `json:"reply" doc:"the assistant's message once the job is done"`
 	Added    int      `json:"added" doc:"questions added; for a setup job, 1 when the exam was set up"`
 	Dropped  []string `json:"dropped"`
-	Kind     string   `json:"kind" enum:"chat,paper,debrief,setup" doc:"what the job does: a chat message, a paper written, or a debrief"`
+	Kind     string   `json:"kind" enum:"chat,paper,debrief,setup" doc:"what the job does: a chat message, a paper written, a debrief, or an exam setup"`
 	Progress string   `json:"progress" doc:"what a long job is doing now; empty otherwise"`
 }
 

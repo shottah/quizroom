@@ -651,6 +651,8 @@ export interface components {
              */
             choose: number;
             code: string;
+            /** @description where the rubric came from when it was looked up; null for a rubric written in the chat */
+            guide: components["schemas"]["GuideView"];
             /**
              * Format: int64
              * @description the pass mark as a rough raw percentage: pass mark ÷ scale
@@ -694,6 +696,23 @@ export interface components {
             /** @description Claude is writing a paper for this exam now */
             writing: boolean;
         };
+        GuideView: {
+            /** @description the rubric was changed in the chat after the guide was read */
+            changed: boolean;
+            /** @description the guide's date as it prints it; empty when it gives none */
+            date: string;
+            /**
+             * Format: date-time
+             * @description when the app read the guide
+             */
+            read_at: string;
+            /** @description the guide page's heading */
+            title: string;
+            /** @description where the app downloaded the guide page, after redirects */
+            url: string;
+            /** @description the guide's version as it prints it; empty when it gives none */
+            version: string;
+        };
         History: {
             messages: components["schemas"]["Message"][] | null;
             /**
@@ -713,7 +732,7 @@ export interface components {
             /** Format: int64 */
             id: number;
             /**
-             * @description what the job does: a chat message, a paper written, or a debrief
+             * @description what the job does: a chat message, a paper written, a debrief, or an exam setup
              * @enum {string}
              */
             kind: "chat" | "paper" | "debrief" | "setup";

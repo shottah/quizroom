@@ -57,6 +57,24 @@ export function guideLine(passMark: number, passScale: number): string {
   return `pass mark ${passMark} scaled (≈${Math.round((passMark / passScale) * 100)}% raw)`;
 }
 
+export type GuideSource = { title: string; url: string; version: string; date: string; read_at: string; changed: boolean };
+
+/** The line under a looked-up rubric, in parts: "From " + title (a link when href isn't null) + rest. */
+export function rubricSource(g: GuideSource): { title: string; href: string | null; rest: string } {
+  let url: URL | null = null;
+  try {
+    url = new URL(g.url);
+  } catch {
+    // not an address: no link and no site
+  }
+  const https = url !== null && url.protocol === "https:";
+  const read = new Date(g.read_at).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+  const when = `Read ${read}${g.changed ? ", then changed in the chat" : ""}.`;
+  const site = https && url ? ` on ${url.hostname}` : "";
+  const given = [g.version && `version ${g.version}`, g.date].filter(Boolean);
+  return { title: g.title, href: https ? g.url : null, rest: `${site}${given.map((p) => `, ${p}`).join("")}. ${when}` };
+}
+
 export function reviewCounts(qs: { chosen: number[]; marked: boolean }[]): string {
   const unanswered = qs.filter((q) => q.chosen.length === 0).length;
   const marked = qs.filter((q) => q.marked).length;

@@ -93,6 +93,16 @@ type DebriefState struct {
 	JobID  *int64 `json:"job_id" doc:"the latest debrief job, or null"`
 }
 
+// GuideView is where a looked-up rubric came from.
+type GuideView struct {
+	Title   string    `json:"title" doc:"the guide page's heading"`
+	URL     string    `json:"url" doc:"where the app downloaded the guide page, after redirects"`
+	Version string    `json:"version" doc:"the guide's version as it prints it; empty when it gives none"`
+	Date    string    `json:"date" doc:"the guide's date as it prints it; empty when it gives none"`
+	ReadAt  time.Time `json:"read_at" doc:"when the app read the guide"`
+	Changed bool      `json:"changed" doc:"the rubric was changed in the chat after the guide was read"`
+}
+
 // ExamView is the exam page: the rubric, the papers with their sittings,
 // whether a paper is being written, and the open sitting.
 type ExamView struct {
@@ -109,6 +119,7 @@ type ExamView struct {
 	Length       int           `json:"length" doc:"questions per paper: the sections' counts added up"`
 	NextPaper    int           `json:"next_paper" doc:"the number the next paper written gets"`
 	Notes        string        `json:"notes" doc:"the writing notes"`
+	Guide        *GuideView    `json:"guide" doc:"where the rubric came from when it was looked up; null for a rubric written in the chat"`
 	Sections     []SectionView `json:"sections" doc:"in the rubric's order"`
 	Locked       bool          `json:"locked" doc:"a paper exists, so the rubric can't be changed"`
 	Writing      bool          `json:"writing" doc:"Claude is writing a paper for this exam now"`
@@ -268,6 +279,9 @@ func (s *Service) examView(ctx context.Context, id int64) (ExamView, error) {
 	v := ExamView{ID: e.ID, Code: e.Code, Name: e.Name, Topic: t.Slug, TopicName: t.Name, Minutes: e.Minutes,
 		PassMark: e.PassMark, PassScale: e.PassScale, GuidePercent: GuidePercent(e.PassMark, e.PassScale), Choose: e.Choose,
 		Notes: e.Notes, Sections: make([]SectionView, 0, len(e.Sections)), Papers: []PaperView{}}
+	if g := e.Guide; g != nil {
+		v.Guide = &GuideView{Title: g.Title, URL: g.URL, Version: g.Version, Date: g.Date, ReadAt: g.ReadAt, Changed: g.Changed}
+	}
 	for _, sec := range e.Sections {
 		v.Length += sec.Questions
 		v.Sections = append(v.Sections, SectionView{Name: sec.Name, Questions: sec.Questions, Covers: sec.Covers})

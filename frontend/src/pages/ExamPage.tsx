@@ -5,8 +5,25 @@ import { useChat, useSetChatPage } from "../chatContext";
 import { RichText } from "../components/RichText";
 import { useStatus } from "../hooks";
 import { dateText } from "../lib/due";
-import { clock, guideLine, rubricLine, rubricNote, sitConfirm, voidedText } from "../lib/exam";
+import { clock, guideLine, rubricLine, rubricNote, rubricSource, sitConfirm, voidedText } from "../lib/exam";
 import { go } from "../router";
+
+function GuideSource({ g }: { g: S["GuideView"] }) {
+  const { title, href, rest } = rubricSource(g);
+  return (
+    <p className="muted">
+      From{" "}
+      {href ? (
+        <a href={href} target="_blank" rel="noopener noreferrer">
+          {title} ↗
+        </a>
+      ) : (
+        title
+      )}
+      {rest}
+    </p>
+  );
+}
 
 function SittingRow({ s, open, now }: { s: S["SittingBrief"]; open: S["OpenSitting"]; now: number }) {
   const isOpen = open !== null && open.id === s.id;
@@ -96,6 +113,7 @@ export function ExamPage({ id }: { id: number }) {
         <h2>Rubric</h2>
         <p>{rubricLine(e.minutes, e.length, e.choose)}</p>
         <p className="muted">{guideLine(e.pass_mark, e.pass_scale)}</p>
+        {e.guide && <GuideSource g={e.guide} />}
         <table className="table">
           <thead>
             <tr>

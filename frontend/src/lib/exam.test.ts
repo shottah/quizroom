@@ -8,6 +8,7 @@ import {
   reviewCounts,
   rubricLine,
   rubricNote,
+  rubricSource,
   scoreLine,
   sectionScore,
   sitConfirm,
@@ -134,5 +135,38 @@ describe("small lines", () => {
     expect(voidedText(1)).toBe("1 voided");
     expect(voidedText(0)).toBe("");
     expect(drillLabel(16)).toBe("Drill my misses · 16");
+  });
+});
+
+describe("rubricSource", () => {
+  const g = {
+    title: "Example Associate (EX-100)",
+    url: "https://docs.aws.amazon.com/ex/ex-100.html",
+    version: "1.1",
+    date: "29 October 2026",
+    read_at: "2026-11-25T12:00:00Z",
+    changed: false,
+  };
+  it("names the guide, its site, version, date and when it was read", () => {
+    expect(rubricSource(g)).toEqual({
+      title: "Example Associate (EX-100)",
+      href: "https://docs.aws.amazon.com/ex/ex-100.html",
+      rest: " on docs.aws.amazon.com, version 1.1, 29 October 2026. Read 25 November 2026.",
+    });
+  });
+  it("says when the rubric was changed in the chat since", () => {
+    expect(rubricSource({ ...g, changed: true }).rest).toBe(
+      " on docs.aws.amazon.com, version 1.1, 29 October 2026. Read 25 November 2026, then changed in the chat.",
+    );
+  });
+  it("leaves out a version and date the guide doesn't give", () => {
+    expect(rubricSource({ ...g, version: "", date: "" }).rest).toBe(" on docs.aws.amazon.com. Read 25 November 2026.");
+  });
+  it("links only an https address", () => {
+    expect(rubricSource({ ...g, url: "http://docs.aws.amazon.com/x" })).toMatchObject({
+      href: null,
+      rest: ", version 1.1, 29 October 2026. Read 25 November 2026.",
+    });
+    expect(rubricSource({ ...g, url: "javascript:alert(1)" }).href).toBeNull();
   });
 });
