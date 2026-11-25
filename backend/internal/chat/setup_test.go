@@ -584,6 +584,20 @@ func TestSetupJobRenamed(t *testing.T) {
 	}
 }
 
+// A chosen item that was shortened ends in "…", and the message adds no "."
+// after it.
+func TestSetupJobShortenedChosenItem(t *testing.T) {
+	st := storetest.New(t)
+	r := setupReply()
+	r.Chosen = []string{"10 multiple-response questions", "domain weightings rounded to question counts using largest remainders (19/17/16/13)"}
+	queueSetup(t, st, setupRequest())
+	runSetup(t, st, newFakeRunner(t, findJSON(t, findReply()), setupJSON(t, r)), newGuides(guideResult()))
+	want := "Not in the guide, so Claude chose: 10 multiple-response questions, domain weightings rounded to question counts using largest remainders…"
+	if got := lastMessage(t, st); !strings.HasSuffix(got, "\n"+want) {
+		t.Fatalf("assistant message %q, want it to end with %q", got, want)
+	}
+}
+
 // A guide page with no title is "the official guide", where it's stored and in
 // the finish message.
 func TestSetupJobUntitledGuide(t *testing.T) {

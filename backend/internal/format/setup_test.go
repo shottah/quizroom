@@ -145,8 +145,27 @@ func TestValidateSetupCases(t *testing.T) {
 				}
 			}
 		}},
-		{"chosen long one cut", func(r *SetupReply, a *SetupAsk, k *Known) { r.Chosen = []string{runes(100)} }, "", func(t *testing.T, sc SetupClean) {
-			if len(sc.Chosen) != 1 || len([]rune(sc.Chosen[0])) != MaxChosenText {
+		{"chosen long one cut", func(r *SetupReply, a *SetupAsk, k *Known) { r.Chosen = []string{runes(85)} }, "", func(t *testing.T, sc SetupClean) {
+			if want := runes(79) + "…"; len(sc.Chosen) != 1 || sc.Chosen[0] != want || len([]rune(sc.Chosen[0])) != MaxChosenText {
+				t.Fatalf("%q", sc.Chosen)
+			}
+		}},
+		{"chosen long one cut at a word", func(r *SetupReply, a *SetupAsk, k *Known) {
+			r.Chosen = []string{"domain weightings rounded to question counts using largest remainders (19/17/16/13)"}
+		}, "", func(t *testing.T, sc SetupClean) {
+			if want := "domain weightings rounded to question counts using largest remainders…"; len(sc.Chosen) != 1 || sc.Chosen[0] != want {
+				t.Fatalf("%q", sc.Chosen)
+			}
+		}},
+		{"chosen of 80 runes kept", func(r *SetupReply, a *SetupAsk, k *Known) { r.Chosen = []string{runes(80)} }, "", func(t *testing.T, sc SetupClean) {
+			if len(sc.Chosen) != 1 || sc.Chosen[0] != runes(80) {
+				t.Fatalf("%q", sc.Chosen)
+			}
+		}},
+		{"chosen cut trims trailing marks", func(r *SetupReply, a *SetupAsk, k *Known) {
+			r.Chosen = []string{runes(70) + " , ; : ( - / " + runes(20)}
+		}, "", func(t *testing.T, sc SetupClean) {
+			if want := runes(70) + "…"; len(sc.Chosen) != 1 || sc.Chosen[0] != want {
 				t.Fatalf("%q", sc.Chosen)
 			}
 		}},

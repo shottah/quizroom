@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/jsonschema-go/jsonschema"
 )
@@ -36,7 +37,7 @@ type SetupReply struct {
 	GuideLine string     `json:"guide_line" jsonschema:"the line from the pages that names the exam, copied word for word, at most 300 characters"`
 	Version   string     `json:"version" jsonschema:"the guide's version, copied word for word from the pages; empty when they give none"`
 	Date      string     `json:"date" jsonschema:"the guide's date, copied word for word from the pages; empty when they give none"`
-	Chosen    []string   `json:"chosen" jsonschema:"each value you chose because the pages don't give it, as a short phrase such as 10 multiple-response questions"`
+	Chosen    []string   `json:"chosen" jsonschema:"each value you chose because the pages don't give it, as a short phrase of at most 80 characters, such as 10 multiple-response questions"`
 }
 
 // FindSchema is the JSON schema for a FindReply, generated from the Go type.
@@ -75,7 +76,7 @@ type SetupAsk struct {
 // SetupClean is a checked build reply.
 type SetupClean struct {
 	Clean   Clean    // Topic, Exam, ReplaceExam and Source, for store.ApplyReply
-	Chosen  []string // trimmed, blanks dropped, at most MaxChosen, each cut to MaxChosenText runes
+	Chosen  []string // trimmed, blanks dropped, at most MaxChosen, each shortened to at most MaxChosenText runes
 	Renamed bool     // the stored code differs from the asked one, ignoring case
 	Locked  bool     // the reason is that the exam has papers, so its rubric is locked
 }
@@ -97,6 +98,21 @@ func Norm(s string) string {
 		return r
 	}, s)
 	return strings.Join(strings.Fields(strings.ToLower(s)), " ")
+}
+
+// shorten cuts s to at most n runes at a word, ending in "…". With no space in
+// its first n-1 runes it keeps those n-1 runes. A trimmed s of n runes or fewer
+// is unchanged.
+func shorten(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	cut := string([]rune(s)[:n-1])
+	if i := strings.LastIndex(cut, " "); i >= 0 {
+		return strings.TrimRight(cut[:i], " ,;:(-/") + "…"
+	}
+	return cut + "…"
 }
 
 // ValidateSetup checks a build reply against the downloaded text. A reason
@@ -186,7 +202,7 @@ func ValidateSetup(r SetupReply, ask SetupAsk, k Known) (SetupClean, string) {
 		if len(sc.Chosen) == MaxChosen {
 			break
 		}
-		sc.Chosen = append(sc.Chosen, head(c, MaxChosenText))
+		sc.Chosen = append(sc.Chosen, shorten(c, MaxChosenText))
 	}
 	return sc, ""
 }

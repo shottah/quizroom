@@ -271,7 +271,12 @@ func setupText(sc format.SetupClean, c SetupCall) string {
 	}
 	lines = append(lines, guideLine(sc.Clean.Source))
 	if len(sc.Chosen) > 0 {
-		lines = append(lines, fmt.Sprintf(msgChosen, strings.Join(sc.Chosen, ", ")))
+		chosen := strings.Join(sc.Chosen, ", ")
+		line := fmt.Sprintf(msgChosen, chosen)
+		if strings.HasSuffix(chosen, "…") {
+			line = strings.TrimSuffix(line, ".") // no "…."
+		}
+		lines = append(lines, line)
 	}
 	return strings.Join(lines, "\n")
 }
