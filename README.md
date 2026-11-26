@@ -85,6 +85,8 @@ Quizroom can also rehearse a formal exam, sat as whole papers against the clock:
 - Submitting queues Claude's debrief: the patterns in your misses, your weakest sections, what to study next, and one look-alike question for each miss. **Drill my misses** runs those look-alikes as a quiz. The questions you missed also join your practice after 7 days.
 - If the key looks wrong, flag the question. It's voided, the paper carries on one question short, and every sitting of it is rescored.
 
+![Sitting SAA-C03 Paper 1 in Quizroom: the clock counts down from 2:10:00, a scenario question asks you to choose two, two answers are ticked and the question is marked for review, and the review grid shows what's left before submitting](docs/media/exam.gif)
+
 #### Exam setup and the web
 
 - The search call is sent only the exam code, today's date and the list of sites.
